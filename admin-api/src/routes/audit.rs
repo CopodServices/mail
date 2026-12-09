@@ -94,9 +94,10 @@ fn escape_like(value: &str) -> String {
 )]
 pub async fn list_audit(
     State(state): State<AppState>,
-    _admin: Admin,
+    admin: Admin,
     Query(query): Query<AuditQuery>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let mut filter = Condition::all();
     if let Some(actor) = query

@@ -1,6 +1,7 @@
 import { A } from "@solidjs/router";
 import { Plus, Trash2 } from "lucide-solid";
 import { createSignal, For, Show } from "solid-js";
+import { useAdmin } from "@/components/admin-shell";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { useFormat, useLanguage } from "@/components/language-provider";
 import {
@@ -24,6 +25,8 @@ import { isDomainName } from "@/lib/format";
 export default function DomainsPage() {
 	const { t } = useLanguage();
 	const fmt = useFormat();
+	const me = useAdmin();
+	const master = () => me.role === "master";
 	const domains = createLoader(() => api.domains.list());
 	const [name, setName] = createSignal("");
 	const [busy, setBusy] = createSignal(false);
@@ -57,22 +60,24 @@ export default function DomainsPage() {
 				title={t("domains.title")}
 				description={t("domains.description")}
 			/>
-			<Card class="mb-6 p-4">
-				<form onSubmit={create} class="flex flex-wrap items-center gap-2">
-					<Input
-						placeholder={t("domains.placeholder")}
-						value={name()}
-						onInput={(event) => setName(event.currentTarget.value)}
-						class="max-w-xs"
-						aria-label={t("domains.newLabel")}
-					/>
-					<Button type="submit" disabled={busy() || !name().trim()}>
-						<Plus class="h-4 w-4" />
-						{t("domains.add")}
-					</Button>
-				</form>
-				<p class="mt-2 text-xs text-neutral-500">{t("domains.dnsHint")}</p>
-			</Card>
+			<Show when={master()}>
+				<Card class="mb-6 p-4">
+					<form onSubmit={create} class="flex flex-wrap items-center gap-2">
+						<Input
+							placeholder={t("domains.placeholder")}
+							value={name()}
+							onInput={(event) => setName(event.currentTarget.value)}
+							class="max-w-xs"
+							aria-label={t("domains.newLabel")}
+						/>
+						<Button type="submit" disabled={busy() || !name().trim()}>
+							<Plus class="h-4 w-4" />
+							{t("domains.add")}
+						</Button>
+					</form>
+					<p class="mt-2 text-xs text-neutral-500">{t("domains.dnsHint")}</p>
+				</Card>
+			</Show>
 			<ErrorNotice message={actionError() ?? domains.error()} />
 			<Card>
 				<Show
@@ -95,7 +100,9 @@ export default function DomainsPage() {
 										<Th>{t("common.status")}</Th>
 										<Th>{t("domains.col.mailboxes")}</Th>
 										<Th>{t("domains.col.added")}</Th>
-										<Th class="text-end">{t("common.actions")}</Th>
+										<Show when={master()}>
+											<Th class="text-end">{t("common.actions")}</Th>
+										</Show>
 									</tr>
 								</thead>
 								<tbody>
@@ -126,29 +133,31 @@ export default function DomainsPage() {
 												<Td class="text-neutral-500">
 													{fmt.dateTime(domain.created_at)}
 												</Td>
-												<Td class="text-end">
-													<div class="flex justify-end gap-1">
-														<Button
-															variant="outline"
-															size="sm"
-															onClick={() => setToggling(domain)}
-														>
-															{domain.active
-																? t("common.disable")
-																: t("common.enable")}
-														</Button>
-														<Button
-															variant="ghost"
-															size="icon"
-															aria-label={t("domains.deleteLabel", {
-																name: domain.name,
-															})}
-															onClick={() => setDeleting(domain)}
-														>
-															<Trash2 class="h-4 w-4 text-red-600" />
-														</Button>
-													</div>
-												</Td>
+												<Show when={master()}>
+													<Td class="text-end">
+														<div class="flex justify-end gap-1">
+															<Button
+																variant="outline"
+																size="sm"
+																onClick={() => setToggling(domain)}
+															>
+																{domain.active
+																	? t("common.disable")
+																	: t("common.enable")}
+															</Button>
+															<Button
+																variant="ghost"
+																size="icon"
+																aria-label={t("domains.deleteLabel", {
+																	name: domain.name,
+																})}
+																onClick={() => setDeleting(domain)}
+															>
+																<Trash2 class="h-4 w-4 text-red-600" />
+															</Button>
+														</div>
+													</Td>
+												</Show>
 											</tr>
 										)}
 									</For>

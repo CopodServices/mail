@@ -24,6 +24,10 @@ pub struct SignIn {
 pub struct SessionResponse {
     pub id: Uuid,
     pub username: String,
+    /// `master` or `sub`.
+    pub role: String,
+    /// The domains a sub admin manages; empty for a master, who manages all.
+    pub domains: Vec<String>,
 }
 
 /// Signs an admin in: the password is checked against its argon2 hash, then
@@ -124,6 +128,8 @@ pub async fn create_session(
             data: SessionResponse {
                 id: user.id,
                 username: user.username,
+                role: user.role,
+                domains: assigned_domains(&state, user.id).await?,
             },
         })
         .into_response(),
@@ -149,6 +155,8 @@ pub async fn get_session(admin: Admin) -> Response {
         data: SessionResponse {
             id: admin.id,
             username: admin.username,
+            role: admin.role,
+            domains: admin.domains,
         },
     }
     .into_response()
@@ -175,6 +183,18 @@ pub async fn delete_session(
             session::cleared_cookie(session::CSRF_COOKIE),
         ],
     )
+}
+
+async fn assigned_domains(state: &AppState, id: Uuid) -> Result<Vec<String>, ApiError> {
+    use crate::db::admin_user_domain;
+    Ok(admin_user_domain::Entity::find()
+        .filter(admin_user_domain::Column::AdminUserId.eq(id))
+        .all(&state.db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|row| row.domain)
+        .collect())
 }
 
 fn with_cookies<const N: usize>(mut response: Response, cookies: [String; N]) -> Response {

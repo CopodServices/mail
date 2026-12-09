@@ -1,9 +1,11 @@
-//! Admin accounts. Nobody can remove or deactivate their own account, and the
-//! last active admin always stays, so the panel can never lock itself out.
+//! Admin accounts. Only a master admin manages them (a sub admin may change
+//! their own password). Nobody can remove, deactivate or demote their own
+//! account, and the last active master always stays, so the panel can never
+//! lock itself out.
 
 use crate::audit;
-use crate::auth::Admin;
-use crate::db::admin_user;
+use crate::auth::{Admin, ROLE_MASTER, ROLE_SUB};
+use crate::db::{admin_user, admin_user_domain};
 use crate::error::{
     ApiError, DataResponse, ListResponse, bad_request, conflict, db_error, forbidden, internal,
     not_found,
@@ -16,11 +18,12 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -32,17 +35,24 @@ pub struct UserResponse {
     pub id: Uuid,
     pub username: String,
     pub active: bool,
+    /// `master` or `sub`.
+    pub role: String,
+    /// The domains a sub admin manages; empty for a master.
+    pub domains: Vec<String>,
     pub last_login_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<admin_user::Model> for UserResponse {
-    fn from(model: admin_user::Model) -> Self {
+impl UserResponse {
+    fn new(model: admin_user::Model, mut domains: Vec<String>) -> Self {
+        domains.sort();
         Self {
             id: model.id,
             username: model.username,
             active: model.active,
+            role: model.role,
+            domains,
             last_login_at: model.last_login_at,
             created_at: model.created_at,
             updated_at: model.updated_at,
@@ -50,10 +60,82 @@ impl From<admin_user::Model> for UserResponse {
     }
 }
 
+async fn domains_of(db: &impl ConnectionTrait, id: Uuid) -> Result<Vec<String>, ApiError> {
+    Ok(admin_user_domain::Entity::find()
+        .filter(admin_user_domain::Column::AdminUserId.eq(id))
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|row| row.domain)
+        .collect())
+}
+
+/// Lowercases and checks a role name.
+pub fn check_role(value: &str) -> Result<&'static str, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        ROLE_MASTER => Ok(ROLE_MASTER),
+        ROLE_SUB => Ok(ROLE_SUB),
+        _ => Err("role must be \"master\" or \"sub\"".to_string()),
+    }
+}
+
+/// Lowercases, checks and de-duplicates a list of domain names.
+pub fn normalize_domains(values: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for value in values {
+        let domain = value.trim().trim_end_matches('.').to_ascii_lowercase();
+        let valid = !domain.is_empty()
+            && domain.len() <= 253
+            && domain.contains('.')
+            && domain
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-'))
+            && !domain.starts_with(['.', '-'])
+            && !domain.contains("..");
+        if !valid {
+            return Err(format!("\"{}\" is not a valid domain name", value.trim()));
+        }
+        if !out.contains(&domain) {
+            out.push(domain);
+        }
+    }
+    Ok(out)
+}
+
+/// Replaces an admin's assigned domains.
+async fn set_domains(
+    db: &impl ConnectionTrait,
+    id: Uuid,
+    domains: &[String],
+) -> Result<(), ApiError> {
+    admin_user_domain::Entity::delete_many()
+        .filter(admin_user_domain::Column::AdminUserId.eq(id))
+        .exec(db)
+        .await
+        .map_err(db_error)?;
+    for domain in domains {
+        admin_user_domain::ActiveModel {
+            admin_user_id: Set(id),
+            domain: Set(domain.clone()),
+        }
+        .insert(db)
+        .await
+        .map_err(db_error)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateUser {
     pub username: String,
     pub password: String,
+    /// `master` or `sub`; defaults to `sub`, the safer one.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The domains a sub admin manages. Ignored for a master.
+    #[serde(default)]
+    pub domains: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -66,6 +148,11 @@ pub struct UpdateUser {
     pub current_password: Option<String>,
     #[serde(default)]
     pub active: Option<bool>,
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Replaces the assigned domains (sub admins only).
+    #[serde(default)]
+    pub domains: Option<Vec<String>>,
 }
 
 /// Lowercases a username and checks it: 3 to 64 characters of a-z, 0-9, dot,
@@ -116,16 +203,34 @@ async fn hash(password: String) -> Result<String, ApiError> {
     tag = "users",
     responses((status = 200, description = "Admin accounts", body = ListResponse<UserResponse>))
 )]
-pub async fn list_users(
-    State(state): State<AppState>,
-    _admin: Admin,
-) -> Result<Response, ApiError> {
+pub async fn list_users(State(state): State<AppState>, admin: Admin) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let users = admin_user::Entity::find()
         .order_by_asc(admin_user::Column::Username)
         .all(&state.db)
         .await
         .map_err(db_error)?;
-    Ok(ListResponse::new(users.into_iter().map(UserResponse::from).collect()).into_response())
+    let mut by_user: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for row in admin_user_domain::Entity::find()
+        .all(&state.db)
+        .await
+        .map_err(db_error)?
+    {
+        by_user
+            .entry(row.admin_user_id)
+            .or_default()
+            .push(row.domain);
+    }
+    Ok(ListResponse::new(
+        users
+            .into_iter()
+            .map(|user| {
+                let domains = by_user.remove(&user.id).unwrap_or_default();
+                UserResponse::new(user, domains)
+            })
+            .collect(),
+    )
+    .into_response())
 }
 
 #[utoipa::path(
@@ -144,8 +249,15 @@ pub async fn create_user(
     admin: Admin,
     Json(body): Json<CreateUser>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let username = normalize_username(&body.username).map_err(bad_request)?;
     check_password(&body.password).map_err(bad_request)?;
+    let role = check_role(body.role.as_deref().unwrap_or(ROLE_SUB)).map_err(bad_request)?;
+    let domains = if role == ROLE_SUB {
+        normalize_domains(&body.domains).map_err(bad_request)?
+    } else {
+        Vec::new()
+    };
     let exists = admin_user::Entity::find()
         .filter(admin_user::Column::Username.eq(&username))
         .one(&state.db)
@@ -162,6 +274,7 @@ pub async fn create_user(
         username: Set(username.clone()),
         password_hash: Set(hash(body.password).await?),
         active: Set(true),
+        role: Set(role.to_string()),
         last_login_at: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
@@ -176,11 +289,19 @@ pub async fn create_user(
             db_error(err)
         }
     })?;
-    audit::by(&state.db, &admin, "user.create", &username, None).await;
+    set_domains(&state.db, user.id, &domains).await?;
+    audit::by(
+        &state.db,
+        &admin,
+        "user.create",
+        &username,
+        Some(json!({ "role": role, "domains": domains })),
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(DataResponse {
-            data: UserResponse::from(user),
+            data: UserResponse::new(user, domains),
         }),
     )
         .into_response())
@@ -205,12 +326,39 @@ pub async fn update_user(
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateUser>,
 ) -> Result<Response, ApiError> {
-    if body.password.is_none() && body.active.is_none() {
-        return Err(bad_request("Nothing to change: send password or active"));
+    if body.password.is_none()
+        && body.active.is_none()
+        && body.role.is_none()
+        && body.domains.is_none()
+    {
+        return Err(bad_request(
+            "Nothing to change: send password, active, role or domains",
+        ));
+    }
+    // A sub admin may only change their own password.
+    if !admin.is_master()
+        && (id != admin.id
+            || body.password.is_none()
+            || body.active.is_some()
+            || body.role.is_some()
+            || body.domains.is_some())
+    {
+        admin.require_master()?;
     }
     if body.active == Some(false) && id == admin.id {
         return Err(conflict("You cannot deactivate your own account"));
     }
+    let role = match body.role.as_deref() {
+        Some(value) => Some(check_role(value).map_err(bad_request)?),
+        None => None,
+    };
+    if role == Some(ROLE_SUB) && id == admin.id {
+        return Err(conflict("You cannot demote your own account"));
+    }
+    let domains = match body.domains.as_deref() {
+        Some(values) => Some(normalize_domains(values).map_err(bad_request)?),
+        None => None,
+    };
     let password_hash = match body.password.as_deref() {
         Some(password) => {
             check_password(password).map_err(bad_request)?;
@@ -220,25 +368,28 @@ pub async fn update_user(
     };
 
     let txn = state.db.begin().await.map_err(db_error)?;
-    // Lock the active admins, so two admins deactivating each other at once
-    // cannot both succeed and leave nobody.
-    let active_ids: Vec<Uuid> = admin_user::Entity::find()
+    // Lock the active masters, so two masters deactivating or demoting each
+    // other at once cannot both succeed and leave nobody.
+    let active_masters = admin_user::Entity::find()
         .filter(admin_user::Column::Active.eq(true))
+        .filter(admin_user::Column::Role.eq(ROLE_MASTER))
         .lock_exclusive()
         .all(&txn)
         .await
         .map_err(db_error)?
-        .into_iter()
-        .map(|user| user.id)
-        .collect();
+        .len();
     let user = admin_user::Entity::find_by_id(id)
         .one(&txn)
         .await
         .map_err(db_error)?
         .ok_or_else(|| not_found("Unknown admin"))?;
 
-    if body.active == Some(false) && user.active && active_ids.len() <= 1 {
-        return Err(conflict("The last active admin cannot be deactivated"));
+    let is_active_master = user.active && user.role == ROLE_MASTER;
+    if is_active_master
+        && (body.active == Some(false) || role == Some(ROLE_SUB))
+        && active_masters <= 1
+    {
+        return Err(conflict("The last active master admin cannot be removed"));
     }
     if password_hash.is_some() && id == admin.id {
         let current = body.current_password.clone().unwrap_or_default();
@@ -252,6 +403,11 @@ pub async fn update_user(
         }
     }
 
+    let final_role = role.unwrap_or(if user.role == ROLE_MASTER {
+        ROLE_MASTER
+    } else {
+        ROLE_SUB
+    });
     let mut model: admin_user::ActiveModel = user.into();
     if let Some(hash) = password_hash.clone() {
         model.password_hash = Set(hash);
@@ -259,8 +415,16 @@ pub async fn update_user(
     if let Some(active) = body.active {
         model.active = Set(active);
     }
+    model.role = Set(final_role.to_string());
     model.updated_at = Set(Utc::now());
     let updated = model.update(&txn).await.map_err(db_error)?;
+    // A master manages everything, so it keeps no assignments.
+    if final_role == ROLE_MASTER {
+        set_domains(&txn, id, &[]).await?;
+    } else if let Some(domains) = &domains {
+        set_domains(&txn, id, domains).await?;
+    }
+    let current_domains = domains_of(&txn, id).await?;
     txn.commit().await.map_err(db_error)?;
 
     audit::by(
@@ -271,11 +435,13 @@ pub async fn update_user(
         Some(json!({
             "password_changed": password_hash.is_some(),
             "active": body.active,
+            "role": role,
+            "domains": domains,
         })),
     )
     .await;
     Ok(DataResponse {
-        data: UserResponse::from(updated),
+        data: UserResponse::new(updated, current_domains),
     }
     .into_response())
 }
@@ -296,12 +462,14 @@ pub async fn delete_user(
     admin: Admin,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     if id == admin.id {
         return Err(conflict("You cannot delete your own account"));
     }
     let txn = state.db.begin().await.map_err(db_error)?;
     let active_count = admin_user::Entity::find()
         .filter(admin_user::Column::Active.eq(true))
+        .filter(admin_user::Column::Role.eq(ROLE_MASTER))
         .lock_exclusive()
         .all(&txn)
         .await
@@ -312,8 +480,8 @@ pub async fn delete_user(
         .await
         .map_err(db_error)?
         .ok_or_else(|| not_found("Unknown admin"))?;
-    if user.active && active_count <= 1 {
-        return Err(conflict("The last active admin cannot be deleted"));
+    if user.active && user.role == ROLE_MASTER && active_count <= 1 {
+        return Err(conflict("The last active master admin cannot be deleted"));
     }
     admin_user::Entity::delete_by_id(id)
         .exec(&txn)

@@ -4,12 +4,22 @@ export type Meta = { total?: number; limit?: number; next_cursor?: string };
 export type ListEnvelope<T> = { data: T[]; meta?: Meta };
 export type Page<T> = { items: T[]; nextCursor: string | null; total?: number };
 
-export type AdminSession = { id: string; username: string };
+export type AdminRole = "master" | "sub";
+
+export type AdminSession = {
+	id: string;
+	username: string;
+	role: AdminRole;
+	/** The domains a sub admin manages; empty for a master, who manages all. */
+	domains: string[];
+};
 
 export type AdminUser = {
 	id: string;
 	username: string;
 	active: boolean;
+	role: AdminRole;
+	domains: string[];
 	last_login_at: string | null;
 	created_at: string;
 	updated_at: string;

@@ -28,7 +28,8 @@ use uuid::Uuid;
     tag = "mail",
     responses((status = 200, description = "Relayed from the mail API's GET /api/stats"))
 )]
-pub async fn stats(State(state): State<AppState>, _admin: Admin) -> Result<Response, ApiError> {
+pub async fn stats(State(state): State<AppState>, admin: Admin) -> Result<Response, ApiError> {
+    admin.require_master()?;
     Ok(state.mail.get(&["stats"], &[]).await?.into_response())
 }
 
@@ -39,7 +40,8 @@ pub async fn stats(State(state): State<AppState>, _admin: Admin) -> Result<Respo
     tag = "mail",
     responses((status = 200, description = "Relayed from the mail API's GET /api/spam/engine"))
 )]
-pub async fn spam(State(state): State<AppState>, _admin: Admin) -> Result<Response, ApiError> {
+pub async fn spam(State(state): State<AppState>, admin: Admin) -> Result<Response, ApiError> {
+    admin.require_master()?;
     Ok(state
         .mail
         .get(&["spam", "engine"], &[])
@@ -71,7 +73,7 @@ pub struct UpdateDomain {
 )]
 pub async fn list_domains(
     State(state): State<AppState>,
-    _admin: Admin,
+    admin: Admin,
 ) -> Result<Response, ApiError> {
     let domains = state.mail.get(&["domains"], &[]).await?;
     if !domains.is_success() {
@@ -86,7 +88,29 @@ pub async fn list_domains(
             "The mail API answered with malformed JSON",
         ));
     };
-    Ok(Json(with_mailbox_counts(&mut domains, &mailboxes)).into_response())
+    let mut counted = with_mailbox_counts(&mut domains, &mailboxes);
+    if !admin.is_master() {
+        retain_rows(&mut counted, |row| {
+            row["name"]
+                .as_str()
+                .is_some_and(|name| admin.can_manage_domain(name))
+        });
+    }
+    Ok(Json(counted).into_response())
+}
+
+/// Keeps the rows of a `{"data": [...]}` list that `keep` accepts, and fixes
+/// `meta.total` to match.
+fn retain_rows(list: &mut Value, keep: impl Fn(&Value) -> bool) {
+    if let Some(rows) = list["data"].as_array_mut() {
+        rows.retain(|row| keep(row));
+        let total = rows.len();
+        if let Some(meta) = list.get_mut("meta").and_then(Value::as_object_mut)
+            && meta.contains_key("total")
+        {
+            meta.insert("total".to_string(), json!(total));
+        }
+    }
 }
 
 /// Adds `mailbox_count` to each domain row of a `{"data": [...]}` list.
@@ -124,6 +148,7 @@ pub async fn create_domain(
     admin: Admin,
     Json(body): Json<CreateDomain>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let name = body.name.trim().to_ascii_lowercase();
     let response = state
         .mail
@@ -154,6 +179,7 @@ pub async fn update_domain(
     Path(name): Path<String>,
     Json(body): Json<UpdateDomain>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let response = state
         .mail
         .send(
@@ -189,6 +215,7 @@ pub async fn delete_domain(
     admin: Admin,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let response = state
         .mail
         .send(Method::DELETE, &["domains", &name], &[], None)
@@ -292,7 +319,7 @@ where
 )]
 pub async fn list_mailboxes(
     State(state): State<AppState>,
-    _admin: Admin,
+    admin: Admin,
     Query(query): Query<MailboxQuery>,
 ) -> Result<Response, ApiError> {
     let mut params = Vec::new();
@@ -302,13 +329,26 @@ pub async fn list_mailboxes(
         .map(str::trim)
         .filter(|d| !d.is_empty())
     {
+        admin.require_domain(domain)?;
         params.push(("domain", domain.to_string()));
     }
-    Ok(state
-        .mail
-        .get(&["mailboxes"], &params)
-        .await?
-        .into_response())
+    let response = state.mail.get(&["mailboxes"], &params).await?;
+    if admin.is_master() || !response.is_success() {
+        return Ok(response.into_response());
+    }
+    // A sub admin asked for no single domain: the mail API answered for all of
+    // them, so keep only the assigned ones.
+    let Some(mut list) = response.json() else {
+        return Err(crate::error::bad_gateway(
+            "The mail API answered with malformed JSON",
+        ));
+    };
+    retain_rows(&mut list, |row| {
+        row["address"]
+            .as_str()
+            .is_some_and(|address| admin.require_address(address).is_ok())
+    });
+    Ok(Json(list).into_response())
 }
 
 /// Creates a mailbox, then applies its quota when one is given.
@@ -328,6 +368,7 @@ pub async fn create_mailbox(
         return Err(bad_request("quota_bytes must not be negative"));
     }
     let address = body.address.trim().to_ascii_lowercase();
+    admin.require_address(&address)?;
     let created = state
         .mail
         .send(
@@ -384,6 +425,7 @@ pub async fn update_mailbox(
     Path(address): Path<String>,
     Json(body): Json<UpdateMailbox>,
 ) -> Result<Response, ApiError> {
+    admin.require_address(&address)?;
     let changes = body.to_mail_body();
     if changes.is_empty() {
         return Err(bad_request("Nothing to change"));
@@ -426,6 +468,7 @@ pub async fn delete_mailbox(
     admin: Admin,
     Path(address): Path<String>,
 ) -> Result<Response, ApiError> {
+    admin.require_address(&address)?;
     let response = state
         .mail
         .send(Method::DELETE, &["mailboxes", &address], &[], None)
@@ -466,9 +509,10 @@ pub struct QueueQuery {
 )]
 pub async fn list_queue(
     State(state): State<AppState>,
-    _admin: Admin,
+    admin: Admin,
     Query(query): Query<QueueQuery>,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let mut params = Vec::new();
     for (name, value) in [
         ("status", query.status),
@@ -521,6 +565,7 @@ async fn queue_action(
     id: Uuid,
     action: &str,
 ) -> Result<Response, ApiError> {
+    admin.require_master()?;
     let id = id.to_string();
     let response = state
         .mail

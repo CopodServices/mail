@@ -1,15 +1,18 @@
 //! The signed-in admin, resolved from the session cookie on every request.
 
-use crate::db::admin_user;
+use crate::db::{admin_user, admin_user_domain};
 use crate::error::{ApiError, db_error, forbidden, unauthorized};
 use crate::session;
 use crate::state::AppState;
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, header};
-use sea_orm::EntityTrait;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use std::net::SocketAddr;
 use uuid::Uuid;
+
+pub const ROLE_MASTER: &str = "master";
+pub const ROLE_SUB: &str = "sub";
 
 /// A signed-in, active admin. Every route but sign-in and the health checks
 /// takes one.
@@ -17,6 +20,10 @@ use uuid::Uuid;
 pub struct Admin {
     pub id: Uuid,
     pub username: String,
+    /// `master` (everything) or `sub` (only `domains`).
+    pub role: String,
+    /// The domains a sub admin manages, lowercased; unused for a master.
+    pub domains: Vec<String>,
     /// The client address, for the audit log.
     pub ip: Option<String>,
 }
@@ -58,11 +65,70 @@ impl FromRequestParts<AppState> for Admin {
             .filter(|user| user.active)
             .ok_or_else(|| unauthorized("The session is no longer valid; sign in again"))?;
 
+        let domains = if user.role == ROLE_MASTER {
+            Vec::new()
+        } else {
+            admin_user_domain::Entity::find()
+                .filter(admin_user_domain::Column::AdminUserId.eq(user.id))
+                .all(&state.db)
+                .await
+                .map_err(db_error)?
+                .into_iter()
+                .map(|row| row.domain)
+                .collect()
+        };
+
         Ok(Admin {
             id: user.id,
             username: user.username,
+            role: user.role,
+            domains,
             ip: client_ip(parts),
         })
+    }
+}
+
+impl Admin {
+    pub fn is_master(&self) -> bool {
+        self.role == ROLE_MASTER
+    }
+
+    /// Refuses anyone but a master admin.
+    pub fn require_master(&self) -> Result<(), ApiError> {
+        if self.is_master() {
+            Ok(())
+        } else {
+            Err(forbidden("This needs a master admin").code("master_only"))
+        }
+    }
+
+    /// Whether this admin manages `domain`: a master any, a sub admin only
+    /// their assigned ones.
+    pub fn can_manage_domain(&self, domain: &str) -> bool {
+        self.is_master()
+            || self
+                .domains
+                .iter()
+                .any(|assigned| assigned.eq_ignore_ascii_case(domain.trim()))
+    }
+
+    /// Refuses a domain this admin does not manage.
+    pub fn require_domain(&self, domain: &str) -> Result<(), ApiError> {
+        if self.can_manage_domain(domain) {
+            Ok(())
+        } else {
+            Err(forbidden("That domain is not assigned to you").code("domain_forbidden"))
+        }
+    }
+
+    /// Refuses a mailbox address whose domain this admin does not manage.
+    pub fn require_address(&self, address: &str) -> Result<(), ApiError> {
+        match address.trim().rsplit_once('@') {
+            Some((_, domain)) => self.require_domain(domain),
+            None if self.is_master() => Ok(()),
+            None => Err(forbidden("That mailbox is not in a domain assigned to you")
+                .code("domain_forbidden")),
+        }
     }
 }
 

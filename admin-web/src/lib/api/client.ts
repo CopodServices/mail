@@ -1,5 +1,6 @@
 import { csrfHeaders, loginHref } from "@/lib/api/session";
 import type {
+	AdminRole,
 	AdminSession,
 	AdminUser,
 	AuditEntry,
@@ -265,16 +266,29 @@ export const api = {
 	users: {
 		list: async () =>
 			(await request<ListEnvelope<AdminUser>>("GET", "/api/users")).data,
-		create: async (username: string, password: string) =>
+		create: async (
+			username: string,
+			password: string,
+			role: AdminRole,
+			domains: string[],
+		) =>
 			data(
 				await request<{ data: AdminUser }>("POST", "/api/users", {
 					username,
 					password,
+					role,
+					domains,
 				}),
 			),
 		update: async (
 			id: string,
-			patch: { password?: string; current_password?: string; active?: boolean },
+			patch: {
+				password?: string;
+				current_password?: string;
+				active?: boolean;
+				role?: AdminRole;
+				domains?: string[];
+			},
 		) =>
 			data(
 				await request<{ data: AdminUser }>(

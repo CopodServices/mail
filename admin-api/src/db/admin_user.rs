@@ -13,6 +13,8 @@ pub struct Model {
     /// argon2id hash.
     pub password_hash: String,
     pub active: bool,
+    /// "master" or "sub"; see `crate::auth::Role`.
+    pub role: String,
     pub last_login_at: Option<chrono::DateTime<Utc>>,
     pub created_at: chrono::DateTime<Utc>,
     pub updated_at: chrono::DateTime<Utc>,

@@ -589,4 +589,178 @@ async fn admin_api_end_to_end() {
             .unwrap()
             .is_some()
     );
+
+    // --- Master and sub admins -------------------------------------------
+    // The seeded admin is a master; a new account defaults to a sub admin.
+    assert_eq!(me.body["data"]["role"], "master");
+    let created = call(
+        &state,
+        request(
+            &root,
+            "POST",
+            "/api/users",
+            Some(json!({
+                "username": "Sub.One",
+                "password": "sub password 1",
+                "domains": ["A.test", "a.test"]
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["data"]["role"], "sub");
+    assert_eq!(created.body["data"]["domains"], json!(["a.test"]));
+    let bad_role = call(
+        &state,
+        request(
+            &root,
+            "POST",
+            "/api/users",
+            Some(json!({ "username": "oops", "password": "oops password 1", "role": "owner" })),
+        ),
+    )
+    .await;
+    assert_eq!(bad_role.status, StatusCode::BAD_REQUEST);
+
+    let sub_login = sign_in(&state, "sub.one", "sub password 1", "10.0.0.2").await;
+    assert_eq!(sub_login.status, StatusCode::OK, "{}", sub_login.body);
+    assert_eq!(sub_login.body["data"]["role"], "sub");
+    assert_eq!(sub_login.body["data"]["domains"], json!(["a.test"]));
+    let sub = session_of(&sub_login);
+    let sub_id = created.body["data"]["id"].as_str().unwrap().to_string();
+
+    // Master-only surfaces are closed to a sub admin.
+    for (method, path, body) in [
+        ("GET", "/api/stats", None),
+        ("GET", "/api/spam", None),
+        ("GET", "/api/queue", None),
+        ("GET", "/api/audit", None),
+        ("GET", "/api/users", None),
+        ("POST", "/api/domains", Some(json!({ "name": "new.test" }))),
+        (
+            "PATCH",
+            "/api/domains/a.test",
+            Some(json!({ "active": false })),
+        ),
+        ("DELETE", "/api/domains/a.test", None),
+    ] {
+        let reply = call(&state, request(&sub, method, path, body)).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+
+    // The domain list shows only the assigned domain.
+    let own = call(&state, request(&sub, "GET", "/api/domains", None)).await;
+    let names: Vec<&str> = own.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["a.test"]);
+
+    // Mailboxes: an assigned domain works, another one is refused.
+    let listed = call(&state, request(&sub, "GET", "/api/mailboxes", None)).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    let other = call(
+        &state,
+        request(&sub, "GET", "/api/mailboxes?domain=b.test", None),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::FORBIDDEN);
+    let own_box = call(
+        &state,
+        request(
+            &sub,
+            "POST",
+            "/api/mailboxes",
+            Some(json!({ "address": "New@A.test", "password": "mailbox password 1" })),
+        ),
+    )
+    .await;
+    assert_eq!(own_box.status, StatusCode::CREATED, "{}", own_box.body);
+    let foreign_box = call(
+        &state,
+        request(
+            &sub,
+            "POST",
+            "/api/mailboxes",
+            Some(json!({ "address": "x@b.test", "password": "mailbox password 1" })),
+        ),
+    )
+    .await;
+    assert_eq!(foreign_box.status, StatusCode::FORBIDDEN);
+    let foreign_update = call(
+        &state,
+        request(
+            &sub,
+            "PATCH",
+            "/api/mailboxes/x@b.test",
+            Some(json!({ "active": false })),
+        ),
+    )
+    .await;
+    assert_eq!(foreign_update.status, StatusCode::FORBIDDEN);
+    let foreign_delete = call(
+        &state,
+        request(&sub, "DELETE", "/api/mailboxes/x@b.test", None),
+    )
+    .await;
+    assert_eq!(foreign_delete.status, StatusCode::FORBIDDEN);
+
+    // A sub admin may change only their own password, and not their role.
+    let promote = call(
+        &state,
+        request(
+            &sub,
+            "PATCH",
+            &format!("/api/users/{sub_id}"),
+            Some(json!({ "role": "master" })),
+        ),
+    )
+    .await;
+    assert_eq!(promote.status, StatusCode::FORBIDDEN);
+    let own_password = call(
+        &state,
+        request(
+            &sub,
+            "PATCH",
+            &format!("/api/users/{sub_id}"),
+            Some(json!({ "password": "sub password 2", "current_password": "sub password 1" })),
+        ),
+    )
+    .await;
+    assert_eq!(own_password.status, StatusCode::OK, "{}", own_password.body);
+
+    // The master reassigns domains; the change applies at once.
+    let reassigned = call(
+        &state,
+        request(
+            &root,
+            "PATCH",
+            &format!("/api/users/{sub_id}"),
+            Some(json!({ "domains": ["b.test"] })),
+        ),
+    )
+    .await;
+    assert_eq!(reassigned.status, StatusCode::OK, "{}", reassigned.body);
+    let moved = call(
+        &state,
+        request(&sub, "GET", "/api/mailboxes?domain=a.test", None),
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::FORBIDDEN);
+
+    // The last active master can be neither demoted nor deleted.
+    let root_id = me.body["data"]["id"].as_str().unwrap().to_string();
+    let demote = call(
+        &state,
+        request(
+            &root,
+            "PATCH",
+            &format!("/api/users/{root_id}"),
+            Some(json!({ "role": "sub" })),
+        ),
+    )
+    .await;
+    assert_eq!(demote.status, StatusCode::CONFLICT);
 }

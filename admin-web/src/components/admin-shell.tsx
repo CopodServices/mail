@@ -34,15 +34,30 @@ import type { AdminSession } from "@/lib/api/types";
 import type { TranslationKey } from "@/lib/i18n/types";
 import { cn } from "@/lib/utils";
 
-const NAV: { href: string; label: TranslationKey; icon: typeof Globe }[] = [
-	{ href: "/", label: "nav.overview", icon: LayoutDashboard },
+const NAV: {
+	href: string;
+	label: TranslationKey;
+	icon: typeof Globe;
+	/** Only a master admin sees it; a sub admin manages domains and mailboxes. */
+	masterOnly?: boolean;
+}[] = [
+	{ href: "/", label: "nav.overview", icon: LayoutDashboard, masterOnly: true },
 	{ href: "/domains", label: "nav.domains", icon: Globe },
 	{ href: "/mailboxes", label: "nav.mailboxes", icon: Inbox },
-	{ href: "/queue", label: "nav.queue", icon: Activity },
-	{ href: "/spam", label: "nav.spam", icon: ShieldAlert },
-	{ href: "/audit", label: "nav.audit", icon: ScrollText },
-	{ href: "/admins", label: "nav.admins", icon: Users },
+	{ href: "/queue", label: "nav.queue", icon: Activity, masterOnly: true },
+	{ href: "/spam", label: "nav.spam", icon: ShieldAlert, masterOnly: true },
+	{ href: "/audit", label: "nav.audit", icon: ScrollText, masterOnly: true },
+	{ href: "/admins", label: "nav.admins", icon: Users, masterOnly: true },
 ];
+
+/** Where a sub admin lands: the first page they may open. */
+export const SUB_HOME = "/domains";
+
+/** Whether a role may open a path (a sub admin: only the non-master pages). */
+export function canOpen(role: AdminSession["role"], pathname: string): boolean {
+	if (role === "master") return true;
+	return NAV.some((item) => !item.masterOnly && isActive(pathname, item.href));
+}
 
 const SessionContext = createContext<AdminSession>();
 
@@ -108,9 +123,20 @@ export function AdminShell(props: ParentProps) {
 		}
 	}
 
+	// A sub admin has no business on the master pages, even by typing the URL.
+	createEffect(() => {
+		const session = admin();
+		if (session && !canOpen(session.role, location.pathname))
+			navigate(SUB_HOME, { replace: true });
+	});
+
 	const nav = (): JSX.Element => (
 		<nav class="flex flex-col gap-0.5">
-			<For each={NAV}>
+			<For
+				each={NAV.filter(
+					(item) => !item.masterOnly || admin()?.role === "master",
+				)}
+			>
 				{(item) => (
 					<A
 						href={item.href}
@@ -173,6 +199,11 @@ export function AdminShell(props: ParentProps) {
 									<p class="truncate text-sm font-medium text-neutral-900">
 										{session().username}
 									</p>
+									<p class="text-xs text-neutral-500">
+										{session().role === "master"
+											? t("admins.role.master")
+											: t("admins.role.sub")}
+									</p>
 								</div>
 								<Button
 									variant="ghost"
@@ -206,7 +237,9 @@ export function AdminShell(props: ParentProps) {
 								<span class="ms-3 text-sm font-semibold">{t("app.name")}</span>
 							</header>
 							<main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-8">
-								{props.children}
+								<Show when={canOpen(session().role, location.pathname)}>
+									{props.children}
+								</Show>
 							</main>
 						</div>
 					</div>

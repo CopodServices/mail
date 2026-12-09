@@ -31,6 +31,7 @@ pub async fn seed(state: &AppState) -> Result<()> {
         username: Set(username.clone()),
         password_hash: Set(session::hash_password(password)?),
         active: Set(true),
+        role: Set("master".to_string()),
         last_login_at: Set(None),
         created_at: Set(now),
         updated_at: Set(now),

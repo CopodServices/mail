@@ -26,9 +26,78 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createLoader } from "@/hooks/use-resource";
 import { api, errorMessage } from "@/lib/api/client";
-import type { AdminUser } from "@/lib/api/types";
+import type { AdminRole, AdminUser } from "@/lib/api/types";
 
 const MIN_PASSWORD = 10;
+
+const selectClass =
+	"flex h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+
+/** The domains typed into a comma, space or newline separated field. */
+function parseDomains(value: string): string[] {
+	return [
+		...new Set(
+			value
+				.split(/[\s,;]+/)
+				.map((part) => part.trim().toLowerCase())
+				.filter(Boolean),
+		),
+	];
+}
+
+/** Role and domain fields, shared by the create and the access dialogs. */
+function AccessFields(props: {
+	idPrefix: string;
+	role: AdminRole;
+	onRole: (role: AdminRole) => void;
+	domains: string;
+	onDomains: (value: string) => void;
+	lockRole?: boolean;
+}) {
+	const { t } = useLanguage();
+	return (
+		<>
+			<div class="space-y-1.5">
+				<Label for={`${props.idPrefix}-role`}>{t("admins.create.role")}</Label>
+				<select
+					id={`${props.idPrefix}-role`}
+					class={selectClass}
+					disabled={props.lockRole}
+					value={props.role}
+					onChange={(event) =>
+						props.onRole(event.currentTarget.value as AdminRole)
+					}
+				>
+					<option value="sub">{t("admins.role.sub")}</option>
+					<option value="master">{t("admins.role.master")}</option>
+				</select>
+				<p class="text-xs text-neutral-500">
+					{props.role === "master"
+						? t("admins.role.masterHint")
+						: t("admins.role.subHint")}
+				</p>
+			</div>
+			<Show when={props.role === "sub"}>
+				<div class="space-y-1.5">
+					<Label for={`${props.idPrefix}-domains`}>
+						{t("admins.create.domains")}
+					</Label>
+					<Input
+						id={`${props.idPrefix}-domains`}
+						autocapitalize="none"
+						spellcheck={false}
+						placeholder="a.test, b.test"
+						value={props.domains}
+						onInput={(event) => props.onDomains(event.currentTarget.value)}
+					/>
+					<p class="text-xs text-neutral-500">
+						{t("admins.create.domainsHint")}
+					</p>
+				</div>
+			</Show>
+		</>
+	);
+}
 
 function CreateAdminDialog(props: {
 	open: boolean;
@@ -38,6 +107,8 @@ function CreateAdminDialog(props: {
 	const { t } = useLanguage();
 	const [username, setUsername] = createSignal("");
 	const [password, setPassword] = createSignal("");
+	const [role, setRole] = createSignal<AdminRole>("sub");
+	const [domains, setDomains] = createSignal("");
 	const [error, setError] = createSignal<string | null>(null);
 	const [busy, setBusy] = createSignal(false);
 
@@ -48,6 +119,8 @@ function CreateAdminDialog(props: {
 				if (!open) return;
 				setUsername("");
 				setPassword("");
+				setRole("sub");
+				setDomains("");
 				setError(null);
 			},
 		),
@@ -57,10 +130,13 @@ function CreateAdminDialog(props: {
 		event.preventDefault();
 		if (password().length < MIN_PASSWORD)
 			return setError(t("admins.error.password", { min: MIN_PASSWORD }));
+		const assigned = role() === "sub" ? parseDomains(domains()) : [];
+		if (role() === "sub" && assigned.length === 0)
+			return setError(t("admins.error.domains"));
 		setBusy(true);
 		setError(null);
 		try {
-			await api.users.create(username().trim(), password());
+			await api.users.create(username().trim(), password(), role(), assigned);
 			await props.onCreated();
 			props.onOpenChange(false);
 		} catch (err) {
@@ -100,6 +176,13 @@ function CreateAdminDialog(props: {
 							onInput={(event) => setPassword(event.currentTarget.value)}
 						/>
 					</div>
+					<AccessFields
+						idPrefix="create"
+						role={role()}
+						onRole={setRole}
+						domains={domains()}
+						onDomains={setDomains}
+					/>
 					<ErrorNotice message={error()} class="mb-0" />
 					<DialogFooter>
 						<Button variant="outline" onClick={() => props.onOpenChange(false)}>
@@ -235,6 +318,80 @@ function PasswordDialog(props: {
 	);
 }
 
+/** Changes an admin's role and, for a sub admin, the domains they manage. */
+function AccessDialog(props: {
+	user: AdminUser | null;
+	self: boolean;
+	onOpenChange: (open: boolean) => void;
+	onSaved: () => Promise<void>;
+}) {
+	const { t } = useLanguage();
+	const [role, setRole] = createSignal<AdminRole>("sub");
+	const [domains, setDomains] = createSignal("");
+	const [error, setError] = createSignal<string | null>(null);
+	const [busy, setBusy] = createSignal(false);
+
+	createEffect(() => {
+		const user = props.user;
+		if (!user) return;
+		setRole(user.role);
+		setDomains(user.domains.join(", "));
+		setError(null);
+	});
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		const user = props.user;
+		if (!user) return;
+		const assigned = role() === "sub" ? parseDomains(domains()) : [];
+		if (role() === "sub" && assigned.length === 0)
+			return setError(t("admins.error.domains"));
+		setBusy(true);
+		setError(null);
+		try {
+			await api.users.update(user.id, {
+				role: role(),
+				...(role() === "sub" ? { domains: assigned } : {}),
+			});
+			await props.onSaved();
+			props.onOpenChange(false);
+		} catch (err) {
+			setError(errorMessage(err, t));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<Dialog open={props.user !== null} onOpenChange={props.onOpenChange}>
+			<DialogContent>
+				<DialogTitle>
+					{t("admins.edit.title", { name: props.user?.username })}
+				</DialogTitle>
+				<form onSubmit={submit} class="mt-5 space-y-4">
+					<AccessFields
+						idPrefix="access"
+						role={role()}
+						onRole={setRole}
+						domains={domains()}
+						onDomains={setDomains}
+						lockRole={props.self}
+					/>
+					<ErrorNotice message={error()} class="mb-0" />
+					<DialogFooter>
+						<Button variant="outline" onClick={() => props.onOpenChange(false)}>
+							{t("common.cancel")}
+						</Button>
+						<Button type="submit" disabled={busy()}>
+							{busy() ? t("common.saving") : t("admins.edit.submit")}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
 export default function AdminsPage() {
 	const { t } = useLanguage();
 	const fmt = useFormat();
@@ -242,6 +399,7 @@ export default function AdminsPage() {
 	const users = createLoader(() => api.users.list());
 	const [creating, setCreating] = createSignal(false);
 	const [passwordFor, setPasswordFor] = createSignal<AdminUser | null>(null);
+	const [accessFor, setAccessFor] = createSignal<AdminUser | null>(null);
 	const [toggling, setToggling] = createSignal<AdminUser | null>(null);
 	const [deleting, setDeleting] = createSignal<AdminUser | null>(null);
 
@@ -276,6 +434,8 @@ export default function AdminsPage() {
 								<thead>
 									<tr>
 										<Th>{t("admins.col.username")}</Th>
+										<Th>{t("admins.col.role")}</Th>
+										<Th>{t("admins.col.domains")}</Th>
 										<Th>{t("common.status")}</Th>
 										<Th>{t("admins.col.lastSignIn")}</Th>
 										<Th>{t("common.created")}</Th>
@@ -294,6 +454,25 @@ export default function AdminsPage() {
 															<Badge class="ms-2" tone="blue">
 																{t("common.you")}
 															</Badge>
+														</Show>
+													</Td>
+													<Td>
+														<Badge
+															tone={user.role === "master" ? "blue" : "neutral"}
+														>
+															{user.role === "master"
+																? t("admins.role.master")
+																: t("admins.role.sub")}
+														</Badge>
+													</Td>
+													<Td class="max-w-64 text-neutral-600">
+														<Show
+															when={user.role === "sub"}
+															fallback={t("admins.allDomains")}
+														>
+															{user.domains.length
+																? user.domains.join(", ")
+																: t("admins.noDomains")}
 														</Show>
 													</Td>
 													<Td>
@@ -325,6 +504,13 @@ export default function AdminsPage() {
 															>
 																<KeyRound class="h-3.5 w-3.5" />
 																{t("admins.password")}
+															</Button>
+															<Button
+																variant="outline"
+																size="sm"
+																onClick={() => setAccessFor(user)}
+															>
+																{t("admins.edit")}
 															</Button>
 															<Show when={!self}>
 																<Button
@@ -369,6 +555,12 @@ export default function AdminsPage() {
 				user={passwordFor()}
 				self={passwordFor()?.id === me.id}
 				onOpenChange={(open) => !open && setPasswordFor(null)}
+			/>
+			<AccessDialog
+				user={accessFor()}
+				self={accessFor()?.id === me.id}
+				onOpenChange={(open) => !open && setAccessFor(null)}
+				onSaved={users.reload}
 			/>
 			<ConfirmDialog
 				open={toggling() !== null}

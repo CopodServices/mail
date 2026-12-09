@@ -2,4 +2,5 @@
 //! the mail database.
 
 pub mod admin_user;
+pub mod admin_user_domain;
 pub mod audit_log;
