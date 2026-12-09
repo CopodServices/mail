@@ -12,6 +12,7 @@ import { ShortcutsProvider } from "@/components/shortcuts";
 import { MobileMenuButton, SidebarAside } from "@/components/sidebar-aside";
 import { SidebarResizeBoundary } from "@/components/sidebar-resize-boundary";
 import { SidebarProvider } from "@/components/sidebar-state";
+import { StorageWarning } from "@/components/storage-warning";
 
 /**
  * The signed-in frame shared by the mail folders and the settings pages: the
@@ -49,6 +50,7 @@ export function DashboardShell(props: {
 											<MailSearchInput />
 											<MailboxSelector />
 										</header>
+										<StorageWarning />
 										<div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 											<main
 												class={clsx(

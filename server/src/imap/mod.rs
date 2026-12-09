@@ -19,7 +19,7 @@ use futures_util::StreamExt;
 use mailcore::policy::AuthOutcome;
 use mailcore::query::{self, FolderEntry};
 use mailcore::stream::{Conn, InboundStream};
-use mailcore::{auth, meta, repo};
+use mailcore::{meta, repo};
 use sea_orm::sea_query::Expr as SeaExpr;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use std::io;
@@ -409,7 +409,10 @@ impl Session {
                 .no(tag, "[AUTHENTICATIONFAILED] Invalid credentials")
                 .await;
         };
-        if !auth::verify_password(&account.password_hash, password) {
+        if !repo::verify_mailbox_password(&self.state.db, &account, password)
+            .await
+            .map_err(io_err)?
+        {
             return self
                 .no(tag, "[AUTHENTICATIONFAILED] Invalid credentials")
                 .await;

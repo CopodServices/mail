@@ -1,10 +1,12 @@
 import { A } from "@solidjs/router";
 import { type JSX, Show } from "solid-js";
+import { useAdmin } from "@/components/admin/admin-shell";
 import { ErrorNotice, Loading, PageHeader } from "@/components/admin/page";
 import { Button } from "@/components/admin/ui/button";
 import { useFormat, useLanguage } from "@/components/language-provider";
 import { Card } from "@/components/ui/card";
 import { createLoader } from "@/hooks/use-resource";
+import { can } from "@/lib/admin/access";
 import { api } from "@/lib/admin/client";
 import { formatBytes } from "@/lib/admin/format";
 import { cn } from "@/lib/utils";
@@ -44,8 +46,11 @@ function Stat(props: {
 export default function OverviewPage() {
 	const { t } = useLanguage();
 	const fmt = useFormat();
+	const me = useAdmin();
+	// A card links only to a page the caller may open.
+	const link = (permission: string, path: string) =>
+		can(me, permission) ? path : undefined;
 	const stats = createLoader(() => api.stats());
-
 	return (
 		<>
 			<PageHeader
@@ -79,7 +84,7 @@ export default function OverviewPage() {
 								hint={t("admin.overview.activeCount", {
 									count: fmt.number(s().active_domains),
 								})}
-								href="/admin/domains"
+								href={link("domains.read", "/admin/domains")}
 							/>
 							<Stat
 								label={t("admin.overview.mailboxes")}
@@ -87,7 +92,7 @@ export default function OverviewPage() {
 								hint={t("admin.overview.activeCount", {
 									count: fmt.number(s().active_mailboxes),
 								})}
-								href="/admin/mailboxes"
+								href={link("mailboxes.read", "/admin/mailboxes")}
 							/>
 							<Stat
 								label={t("admin.overview.storage")}
@@ -124,13 +129,13 @@ export default function OverviewPage() {
 								<Stat
 									label={t("admin.overview.failed24h")}
 									value={fmt.number(s().failed_24h)}
-									href="/admin/queue?status=failed"
+									href={link("queue.read", "/admin/queue?status=failed")}
 									tone={s().failed_24h > 0 ? "red" : undefined}
 								/>
 								<Stat
 									label={t("admin.overview.quarantined")}
 									value={fmt.number(s().quarantined)}
-									href="/admin/spam"
+									href={link("spam.read", "/admin/spam")}
 									tone={s().quarantined > 0 ? "amber" : undefined}
 								/>
 							</div>
@@ -144,23 +149,23 @@ export default function OverviewPage() {
 								<Stat
 									label={t("admin.overview.queueWaiting")}
 									value={fmt.number(s().queue.pending)}
-									href="/admin/queue?status=pending"
+									href={link("queue.read", "/admin/queue?status=pending")}
 								/>
 								<Stat
 									label={t("admin.overview.queueSending")}
 									value={fmt.number(s().queue.sending)}
-									href="/admin/queue?status=sending"
+									href={link("queue.read", "/admin/queue?status=sending")}
 								/>
 								<Stat
 									label={t("admin.overview.queueFailed")}
 									value={fmt.number(s().queue.failed)}
-									href="/admin/queue?status=failed"
+									href={link("queue.read", "/admin/queue?status=failed")}
 									tone={s().queue.failed > 0 ? "red" : undefined}
 								/>
 								<Stat
 									label={t("admin.overview.queueSent")}
 									value={fmt.number(s().queue.sent)}
-									href="/admin/queue?status=sent"
+									href={link("queue.read", "/admin/queue?status=sent")}
 								/>
 							</div>
 						</section>

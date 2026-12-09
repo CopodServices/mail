@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
-use entity::{contact, domain, mailbox, message, outbound_job, setting};
+use entity::{contact, domain, mailbox, message, outbound_job, setting, user};
 use sea_orm::sea_query::{Alias, Expr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, ExprTrait,
@@ -35,6 +35,8 @@ pub async fn ensure_domain(db: &DatabaseConnection, name: &str) -> Result<domain
         id: Set(Uuid::now_v7()),
         name: Set(name),
         active: Set(true),
+        quota_bytes: Set(0),
+        max_mailboxes: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
     };
@@ -94,10 +96,10 @@ pub async fn update_mailbox(
     let Some(existing) = find_mailbox(db, address).await? else {
         return Ok(None);
     };
-    let mut model: mailbox::ActiveModel = existing.into();
     if let Some(password) = update.password.as_deref() {
-        model.password_hash = Set(crate::auth::hash_password(password)?);
+        set_user_password(db, existing.user_id, password).await?;
     }
+    let mut model: mailbox::ActiveModel = existing.into();
     if let Some(signature) = update.signature {
         model.signature = Set(signature);
     }
@@ -112,6 +114,66 @@ pub async fn update_mailbox(
     }
     if let Some(active) = update.active {
         model.active = Set(active);
+    }
+    model.updated_at = Set(Utc::now());
+    Ok(Some(model.update(db).await?))
+}
+
+/// The mailbox count and the quota already handed out in a domain, leaving
+/// `except` (a mailbox being changed) out of the sum.
+pub async fn domain_allocation(
+    db: &DatabaseConnection,
+    domain_id: Uuid,
+    except: Option<Uuid>,
+) -> Result<(i64, i64)> {
+    let rows = mailbox::Entity::find()
+        .filter(mailbox::Column::DomainId.eq(domain_id))
+        .all(db)
+        .await?;
+    let count = rows.len() as i64;
+    let allocated = rows
+        .iter()
+        .filter(|row| Some(row.id) != except)
+        .map(|row| row.quota_bytes)
+        .sum();
+    Ok((count, allocated))
+}
+
+/// A domain's storage quota (0 for unlimited) and the bytes its mailboxes
+/// hold now, summed from their running totals.
+pub async fn domain_storage(db: &DatabaseConnection, domain_id: Uuid) -> Result<(i64, i64)> {
+    let Some(domain) = domain::Entity::find_by_id(domain_id).one(db).await? else {
+        return Ok((0, 0));
+    };
+    if domain.quota_bytes <= 0 {
+        return Ok((0, 0));
+    }
+    let used = mailbox::Entity::find()
+        .filter(mailbox::Column::DomainId.eq(domain_id))
+        .all(db)
+        .await?
+        .iter()
+        .map(|row| row.used_bytes)
+        .sum();
+    Ok((domain.quota_bytes, used))
+}
+
+/// Sets a domain's storage quota and mailbox limit; absent fields stay.
+pub async fn set_domain_limits(
+    db: &DatabaseConnection,
+    name: &str,
+    quota_bytes: Option<i64>,
+    max_mailboxes: Option<i32>,
+) -> Result<Option<domain::Model>> {
+    let Some(existing) = find_domain(db, name).await? else {
+        return Ok(None);
+    };
+    let mut model: domain::ActiveModel = existing.into();
+    if let Some(quota_bytes) = quota_bytes {
+        model.quota_bytes = Set(quota_bytes);
+    }
+    if let Some(max_mailboxes) = max_mailboxes {
+        model.max_mailboxes = Set(max_mailboxes);
     }
     model.updated_at = Set(Utc::now());
     Ok(Some(model.update(db).await?))
@@ -132,10 +194,22 @@ pub async fn set_domain_active(
 }
 
 pub async fn delete_domain(db: &DatabaseConnection, name: &str) -> Result<bool> {
+    // The domain's mailboxes go with it, so their owners must go too.
+    let owners: Vec<Uuid> = list_mailboxes_in_domain(db, name)
+        .await?
+        .into_iter()
+        .map(|mailbox| mailbox.user_id)
+        .collect();
     let result = domain::Entity::delete_many()
         .filter(domain::Column::Name.eq(name.trim().to_ascii_lowercase()))
         .exec(db)
         .await?;
+    if !owners.is_empty() {
+        user::Entity::delete_many()
+            .filter(user::Column::Id.is_in(owners))
+            .exec(db)
+            .await?;
+    }
     Ok(result.rows_affected > 0)
 }
 
@@ -238,12 +312,23 @@ pub async fn create_mailbox(
 
     let parent = ensure_domain(db, &parsed.domain).await?;
     let now = Utc::now();
+    // The mailbox's owner: its address is the login, its password the one credential.
+    let owner = user::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        login: Set(normalized.clone()),
+        password_hash: Set(crate::auth::hash_password(password)?),
+        active: Set(true),
+        display_name: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(db)
+    .await?;
     let model = mailbox::ActiveModel {
         id: Set(Uuid::now_v7()),
         address: Set(normalized),
         domain_id: Set(parent.id),
         local_part: Set(parsed.local_part),
-        password_hash: Set(crate::auth::hash_password(password)?),
         // The column default mints a fresh UIDVALIDITY for the new mailbox.
         uid_validity: NotSet,
         signature: Set(None),
@@ -252,18 +337,58 @@ pub async fn create_mailbox(
         quota_bytes: Set(0),
         used_bytes: Set(0),
         active: Set(true),
+        user_id: Set(owner.id),
         created_at: Set(now),
         updated_at: Set(now),
     };
-    Ok(model.insert(db).await?)
+    match model.insert(db).await {
+        Ok(created) => Ok(created),
+        Err(err) => {
+            let _ = user::Entity::delete_by_id(owner.id).exec(db).await;
+            Err(err.into())
+        }
+    }
 }
 
 pub async fn delete_mailbox(db: &DatabaseConnection, address: &str) -> Result<bool> {
-    let result = mailbox::Entity::delete_many()
-        .filter(mailbox::Column::Address.eq(address.trim().to_ascii_lowercase()))
+    let Some(existing) = find_mailbox(db, address).await? else {
+        return Ok(false);
+    };
+    mailbox::Entity::delete_by_id(existing.id).exec(db).await?;
+    // The owner goes with the mailbox, and its grants with it.
+    user::Entity::delete_by_id(existing.user_id)
         .exec(db)
         .await?;
-    Ok(result.rows_affected > 0)
+    Ok(true)
+}
+
+/// Replaces a user's password.
+pub async fn set_user_password(
+    db: &DatabaseConnection,
+    user_id: Uuid,
+    password: &str,
+) -> Result<()> {
+    let Some(existing) = user::Entity::find_by_id(user_id).one(db).await? else {
+        return Err(anyhow!("unknown user"));
+    };
+    let mut row: user::ActiveModel = existing.into();
+    row.password_hash = Set(crate::auth::hash_password(password)?);
+    row.updated_at = Set(Utc::now());
+    row.update(db).await?;
+    Ok(())
+}
+
+/// Whether `password` is the mailbox owner's password. A user that was
+/// deactivated cannot sign in anywhere.
+pub async fn verify_mailbox_password(
+    db: &DatabaseConnection,
+    mailbox: &mailbox::Model,
+    password: &str,
+) -> Result<bool> {
+    let owner = user::Entity::find_by_id(mailbox.user_id).one(db).await?;
+    Ok(owner
+        .filter(|owner| owner.active)
+        .is_some_and(|owner| crate::auth::verify_password(&owner.password_hash, password)))
 }
 
 /// The per-mailbox spam policy: a junk-threshold override and the sender

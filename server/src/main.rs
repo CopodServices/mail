@@ -27,6 +27,17 @@ use tracing::{info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 fn main() -> anyhow::Result<()> {
+    // `mail hash-password` prints an argon2 hash of the password on stdin, for
+    // setting a user's password by hand. It touches no database.
+    if std::env::args().nth(1).as_deref() == Some("hash-password") {
+        let mut password = String::new();
+        std::io::stdin().read_line(&mut password)?;
+        println!(
+            "{}",
+            mailcore::auth::hash_password(password.trim_end_matches(['\r', '\n']))?
+        );
+        return Ok(());
+    }
     // The worker count follows the container's CPU quota, and can be raised
     // explicitly with WORKER_THREADS. A single-worker runtime serialises every
     // parse, scan and search, so the deployment must also allow more than one

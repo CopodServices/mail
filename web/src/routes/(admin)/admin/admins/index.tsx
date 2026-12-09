@@ -100,7 +100,6 @@ function GrantDialog(props: {
 						<Label for="grant-address">{t("admin.admins.col.mailbox")}</Label>
 						<Input
 							id="grant-address"
-							type="email"
 							autocapitalize="none"
 							spellcheck={false}
 							placeholder="name@example.com"

@@ -1,6 +1,7 @@
 import { useSearchParams } from "@solidjs/router";
 import { RotateCcw, XCircle } from "lucide-solid";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { useAdmin } from "@/components/admin/admin-shell";
 import { ConfirmDialog } from "@/components/admin/confirm-dialog";
 import {
 	Empty,
@@ -16,6 +17,7 @@ import { Input } from "@/components/admin/ui/input";
 import { useFormat, useLanguage } from "@/components/language-provider";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { can } from "@/lib/admin/access";
 import { api, errorMessage } from "@/lib/admin/client";
 import type { QueueJob, QueueStatus } from "@/lib/admin/types";
 import { cn } from "@/lib/utils";
@@ -32,6 +34,8 @@ const STATUS_TONE: Record<QueueStatus, Tone> = {
 
 export default function QueuePage() {
 	const { t } = useLanguage();
+	const me = useAdmin();
+	const canManage = () => can(me, "queue.manage");
 	const fmt = useFormat();
 	const [params, setParams] = useSearchParams();
 	const [search, setSearch] = createSignal("");
@@ -209,7 +213,9 @@ export default function QueuePage() {
 											<div class="flex justify-end gap-1">
 												<Show
 													when={
-														job.status === "failed" || job.status === "pending"
+														canManage() &&
+														(job.status === "failed" ||
+															job.status === "pending")
 													}
 												>
 													<Button
@@ -223,7 +229,7 @@ export default function QueuePage() {
 															: t("admin.queue.sendNow")}
 													</Button>
 												</Show>
-												<Show when={job.status === "pending"}>
+												<Show when={canManage() && job.status === "pending"}>
 													<Button
 														variant="ghost"
 														size="sm"

@@ -8,7 +8,7 @@ use axum::http::request::Parts;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::Utc;
-use entity::{api_key, audit_log, mailbox, role, role_grant};
+use entity::{api_key, audit_log, mailbox, role, role_grant, user};
 use mailcore::rbac::{self, Access, Grant, MASTER_ROLE};
 use rand::RngCore;
 use sea_orm::{
@@ -50,17 +50,17 @@ fn grant_of(role: &role::Model, all_domains: bool, domains: &Value) -> Grant {
     }
 }
 
-/// Everything a mailbox may do as an admin. A deactivated mailbox has no access.
-pub async fn load_access(db: &impl ConnectionTrait, mailbox_id: Uuid) -> Result<Access, DbErr> {
-    let active = mailbox::Entity::find_by_id(mailbox_id)
+/// Everything a user may do. A deactivated user has no access.
+pub async fn load_access(db: &impl ConnectionTrait, user_id: Uuid) -> Result<Access, DbErr> {
+    let active = user::Entity::find_by_id(user_id)
         .one(db)
         .await?
-        .is_some_and(|mailbox| mailbox.active);
+        .is_some_and(|user| user.active);
     if !active {
         return Ok(Access::default());
     }
     let grants = role_grant::Entity::find()
-        .filter(role_grant::Column::MailboxId.eq(mailbox_id))
+        .filter(role_grant::Column::UserId.eq(user_id))
         .all(db)
         .await?;
     if grants.is_empty() {
@@ -83,6 +83,40 @@ pub async fn load_access(db: &impl ConnectionTrait, mailbox_id: Uuid) -> Result<
             })
             .collect(),
     ))
+}
+
+/// The user behind a mailbox, if the mailbox has been linked to one.
+pub async fn user_of_mailbox(
+    db: &impl ConnectionTrait,
+    mailbox_id: Uuid,
+) -> Result<Option<Uuid>, DbErr> {
+    Ok(mailbox::Entity::find_by_id(mailbox_id)
+        .one(db)
+        .await?
+        .filter(|mailbox| mailbox.active)
+        .map(|mailbox| mailbox.user_id))
+}
+
+/// What a signed-in mailbox may administer: nothing until it is linked to a user.
+pub async fn load_mailbox_access(
+    db: &impl ConnectionTrait,
+    mailbox_id: Uuid,
+) -> Result<Access, DbErr> {
+    match user_of_mailbox(db, mailbox_id).await? {
+        Some(user_id) => load_access(db, user_id).await,
+        None => Ok(Access::default()),
+    }
+}
+
+/// The mailbox linked to a user, if any.
+pub async fn mailbox_of_user(
+    db: &impl ConnectionTrait,
+    user_id: Uuid,
+) -> Result<Option<mailbox::Model>, DbErr> {
+    mailbox::Entity::find()
+        .filter(mailbox::Column::UserId.eq(user_id))
+        .one(db)
+        .await
 }
 
 /// The SHA-256 of a key, as hex: what is stored and looked up.
@@ -162,7 +196,7 @@ pub async fn ensure_master_role(db: &impl ConnectionTrait) -> Result<role::Model
         name: Set(MASTER_ROLE.to_string()),
         permissions: Set(all),
         system: Set(true),
-        owner_mailbox_id: Set(None),
+        owner_user_id: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }

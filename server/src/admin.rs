@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use entity::{api_key, audit_log, mailbox, role, role_grant};
+use entity::{api_key, audit_log, mailbox, role, role_grant, user};
 use mailcore::rbac::{self, Access, DomainScope, MASTER_ROLE};
 use sea_orm::sea_query::Expr;
 use sea_orm::sea_query::extension::postgres::PgExpr;
@@ -41,6 +41,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(update_role, delete_role))
         .routes(routes!(list_grants, create_grant))
         .routes(routes!(update_grant, delete_grant))
+        .routes(routes!(list_users, create_user))
+        .routes(routes!(update_user, delete_user))
         .routes(routes!(list_api_keys, create_api_key))
         .routes(routes!(revoke_api_key))
         .routes(routes!(list_audit))
@@ -103,11 +105,12 @@ fn role_name(value: &str) -> Result<String, ApiError> {
     Ok(name.to_string())
 }
 
-/// Whether, apart from `except`, an active mailbox still holds master over
-/// every domain. Used to keep at least one master around.
+/// Whether, apart from `except_user`, an active user still holds master over
+/// every domain and can still sign in: through an active mailbox (outside
+/// `except_domain`) or a password of its own.
 pub async fn another_master_exists(
     db: &impl ConnectionTrait,
-    except_mailbox: Option<Uuid>,
+    except_user: Option<Uuid>,
     except_domain: Option<&str>,
 ) -> Result<bool, sea_orm::DbErr> {
     let Some(master) = role::Entity::find()
@@ -124,92 +127,87 @@ pub async fn another_master_exists(
         .all(db)
         .await?;
     for grant in grants {
-        if Some(grant.mailbox_id) == except_mailbox {
+        if Some(grant.user_id) == except_user {
             continue;
         }
-        let Some(holder) = mailbox::Entity::find_by_id(grant.mailbox_id)
-            .one(db)
-            .await?
-        else {
+        let Some(holder) = user::Entity::find_by_id(grant.user_id).one(db).await? else {
             continue;
         };
         if !holder.active {
             continue;
         }
-        let domain = holder.address.rsplit_once('@').map_or("", |(_, d)| d);
-        if except_domain.is_some_and(|name| name.eq_ignore_ascii_case(domain)) {
-            continue;
+        match access::mailbox_of_user(db, holder.id).await? {
+            Some(mailbox) => {
+                let domain = mailbox.address.rsplit_once('@').map_or("", |(_, d)| d);
+                let excluded = except_domain.is_some_and(|name| name.eq_ignore_ascii_case(domain));
+                if mailbox.active && !excluded {
+                    return Ok(true);
+                }
+            }
+            None => {
+                return Ok(true);
+            }
         }
-        return Ok(true);
     }
     Ok(false)
 }
 
-/// Whether the mailbox is a master holder.
-pub async fn is_master_holder(
-    db: &impl ConnectionTrait,
-    mailbox_id: Uuid,
-) -> Result<bool, sea_orm::DbErr> {
-    Ok(access::load_access(db, mailbox_id).await?.is_master())
+/// Refuses a change that would leave no master: removing or deactivating the
+/// last master user (or the mailbox it signs in with).
+pub async fn protect_last_master(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    if !access::load_access(&state.db, user_id)
+        .await
+        .map_err(db_error)?
+        .is_master()
+    {
+        return Ok(());
+    }
+    if another_master_exists(&state.db, Some(user_id), None)
+        .await
+        .map_err(db_error)?
+    {
+        return Ok(());
+    }
+    Err(conflict("This is the last master; make another one first"))
 }
 
-/// Refuses a change that would leave no master: removing or deactivating the
-/// last master mailbox, or the domain it lives in.
-pub async fn protect_last_master(
+/// The same check for a mailbox: only a linked mailbox can be a master's sign-in.
+pub async fn protect_last_master_mailbox(
     state: &AppState,
-    mailbox_id: Uuid,
-    domain: Option<&str>,
+    mailbox: &mailbox::Model,
 ) -> Result<(), ApiError> {
-    if !is_master_holder(&state.db, mailbox_id)
-        .await
-        .map_err(db_error)?
-    {
-        return Ok(());
-    }
-    let _ = domain;
-    if another_master_exists(&state.db, Some(mailbox_id), None)
-        .await
-        .map_err(db_error)?
-    {
-        return Ok(());
-    }
-    Err(conflict(
-        "This is the last master admin; make another one first",
-    ))
+    protect_last_master(state, mailbox.user_id).await
 }
 
 /// Refuses deleting a domain that would take the last master with it.
 pub async fn protect_last_master_in_domain(state: &AppState, domain: &str) -> Result<(), ApiError> {
-    let masters_here = {
-        let boxes = mailbox::Entity::find()
-            .all(&state.db)
-            .await
-            .map_err(db_error)?;
-        let mut found = false;
-        for mailbox in boxes {
-            let d = mailbox.address.rsplit_once('@').map_or("", |(_, d)| d);
-            if d.eq_ignore_ascii_case(domain)
-                && is_master_holder(&state.db, mailbox.id)
-                    .await
-                    .map_err(db_error)?
-            {
-                found = true;
-                break;
-            }
-        }
-        found
-    };
-    if !masters_here {
-        return Ok(());
-    }
-    if another_master_exists(&state.db, None, Some(domain))
+    let boxes = mailbox::Entity::find()
+        .filter(mailbox::Column::UserId.is_not_null())
+        .all(&state.db)
         .await
-        .map_err(db_error)?
+        .map_err(db_error)?;
+    let mut masters_here = false;
+    for mailbox in boxes {
+        let d = mailbox.address.rsplit_once('@').map_or("", |(_, d)| d);
+        if d.eq_ignore_ascii_case(domain)
+            && access::load_access(&state.db, mailbox.user_id)
+                .await
+                .map_err(db_error)?
+                .is_master()
+        {
+            masters_here = true;
+            break;
+        }
+    }
+    if !masters_here
+        || another_master_exists(&state.db, None, Some(domain))
+            .await
+            .map_err(db_error)?
     {
         return Ok(());
     }
     Err(conflict(
-        "This domain holds the last master admin; make another one first",
+        "This domain holds the last master; make another one first",
     ))
 }
 
@@ -228,6 +226,8 @@ pub struct AdminSession {
     /// The signed-in mailbox, or the key's name.
     pub actor: String,
     pub is_master: bool,
+    /// Whether the caller also has a mailbox (webmail); a user without one never does.
+    pub has_mailbox: bool,
     /// Every permission held, with the domains it reaches.
     pub permissions: BTreeMap<String, ScopeView>,
 }
@@ -285,6 +285,7 @@ pub async fn admin_session(
         data: AdminSession {
             actor: principal.actor(),
             is_master: access.is_master(),
+            has_mailbox: matches!(principal, Principal::Mailbox(_)),
             permissions,
         },
     })
@@ -340,19 +341,19 @@ pub struct RoleView {
     pub created_at: DateTime<Utc>,
 }
 
-fn can_edit_role(principal: &Principal, access: &Access, role: &role::Model) -> bool {
+fn can_edit_role(subject: Option<Uuid>, access: &Access, role: &role::Model) -> bool {
     if role.system {
         return false;
     }
     if access.is_master() {
         return true;
     }
-    role.owner_mailbox_id.is_some() && role.owner_mailbox_id == principal.mailbox_scope()
+    role.owner_user_id.is_some() && role.owner_user_id == subject
 }
 
-fn role_view(principal: &Principal, access: &Access, role: role::Model) -> RoleView {
+fn role_view(subject: Option<Uuid>, access: &Access, role: role::Model) -> RoleView {
     RoleView {
-        editable: can_edit_role(principal, access, &role),
+        editable: can_edit_role(subject, access, &role),
         permissions: access::role_permissions(&role).into_iter().collect(),
         id: role.id,
         name: role.name,
@@ -385,6 +386,7 @@ pub async fn list_roles(
 ) -> Result<Response, ApiError> {
     let access = principal.access(&state).await?;
     needs_role_admin(&access)?;
+    let subject = principal.subject(&state).await?;
     let roles = role::Entity::find()
         .order_by_asc(role::Column::Name)
         .all(&state.db)
@@ -392,7 +394,7 @@ pub async fn list_roles(
         .map_err(db_error)?;
     let data: Vec<_> = roles
         .into_iter()
-        .map(|role| role_view(&principal, &access, role))
+        .map(|role| role_view(subject, &access, role))
         .collect();
     let total = data.len() as i64;
     Ok(ListResponse::page(data, Some(total), total as u64, None).into_response())
@@ -423,6 +425,7 @@ pub async fn create_role(
     Json(body): Json<RoleRequest>,
 ) -> Result<Response, ApiError> {
     let access = principal.access(&state).await?;
+    let subject = principal.subject(&state).await?;
     if !access.has_any("roles.manage") {
         return Err(forbidden("roles.manage"));
     }
@@ -449,7 +452,7 @@ pub async fn create_role(
         name: Set(name.clone()),
         permissions: Set(access::to_json(&permissions)),
         system: Set(false),
-        owner_mailbox_id: Set(principal.mailbox_scope()),
+        owner_user_id: Set(subject),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -468,7 +471,7 @@ pub async fn create_role(
     Ok((
         StatusCode::CREATED,
         Json(DataResponse {
-            data: role_view(&principal, &access, row),
+            data: role_view(subject, &access, row),
         }),
     )
         .into_response())
@@ -529,6 +532,7 @@ pub async fn update_role(
     Json(body): Json<RoleRequest>,
 ) -> Result<Response, ApiError> {
     let access = principal.access(&state).await?;
+    let subject = principal.subject(&state).await?;
     if !access.has_any("roles.manage") {
         return Err(forbidden("roles.manage"));
     }
@@ -540,7 +544,7 @@ pub async fn update_role(
     if existing.system {
         return Err(conflict("The built-in role cannot be changed"));
     }
-    if !can_edit_role(&principal, &access, &existing) {
+    if !can_edit_role(subject, &access, &existing) {
         return Err(forbidden("ownership of this role"));
     }
     let name = role_name(&body.name)?;
@@ -582,7 +586,7 @@ pub async fn update_role(
     )
     .await;
     Ok(Json(DataResponse {
-        data: role_view(&principal, &access, updated),
+        data: role_view(subject, &access, updated),
     })
     .into_response())
 }
@@ -606,6 +610,7 @@ pub async fn delete_role(
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
     let access = principal.access(&state).await?;
+    let subject = principal.subject(&state).await?;
     if !access.has_any("roles.manage") {
         return Err(forbidden("roles.manage"));
     }
@@ -617,7 +622,7 @@ pub async fn delete_role(
     if existing.system {
         return Err(conflict("The built-in role cannot be deleted"));
     }
-    if !can_edit_role(&principal, &access, &existing) {
+    if !can_edit_role(subject, &access, &existing) {
         return Err(forbidden("ownership of this role"));
     }
     let in_use = role_grant::Entity::find()
@@ -661,6 +666,7 @@ pub async fn delete_role(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GrantView {
     pub id: Uuid,
+    /// The user's login (the mailbox address for a mailbox user).
     pub address: String,
     pub role_id: Uuid,
     pub role_name: String,
@@ -671,7 +677,7 @@ pub struct GrantView {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct GrantRequest {
-    /// The mailbox that becomes (or stays) an admin; ignored when editing.
+    /// A mailbox address or a user's login; ignored when editing.
     #[serde(default)]
     pub address: String,
     pub role_id: Uuid,
@@ -686,7 +692,7 @@ pub struct GrantRequest {
     get,
     path = "/api/admin/grants",
     tag = "admin",
-    responses((status = 200, description = "Admins and their roles", body = ListResponse<GrantView>))
+    responses((status = 200, description = "Users and their roles", body = ListResponse<GrantView>))
 )]
 pub async fn list_grants(
     State(state): State<AppState>,
@@ -708,17 +714,17 @@ pub async fn list_grants(
         .into_iter()
         .map(|role| (role.id, role))
         .collect();
-    let boxes: HashMap<Uuid, String> = mailbox::Entity::find()
-        .filter(mailbox::Column::Id.is_in(grants.iter().map(|g| g.mailbox_id)))
+    let users: HashMap<Uuid, String> = user::Entity::find()
+        .filter(user::Column::Id.is_in(grants.iter().map(|g| g.user_id)))
         .all(&state.db)
         .await
         .map_err(db_error)?
         .into_iter()
-        .map(|m| (m.id, m.address))
+        .map(|u| (u.id, u.login))
         .collect();
     let mut data = Vec::new();
     for grant in grants {
-        let (Some(role), Some(address)) = (roles.get(&grant.role_id), boxes.get(&grant.mailbox_id))
+        let (Some(role), Some(login)) = (roles.get(&grant.role_id), users.get(&grant.user_id))
         else {
             continue;
         };
@@ -734,7 +740,7 @@ pub async fn list_grants(
         }
         data.push(GrantView {
             id: grant.id,
-            address: address.clone(),
+            address: login.clone(),
             role_id: role.id,
             role_name: role.name.clone(),
             all_domains: grant.all_domains,
@@ -746,16 +752,10 @@ pub async fn list_grants(
     Ok(ListResponse::page(data, Some(total), total.max(1) as u64, None).into_response())
 }
 
-async fn grant_view(
-    state: &AppState,
-    grant: role_grant::Model,
-    role: &role::Model,
-    address: String,
-) -> GrantView {
-    let _ = state;
+fn grant_view(grant: role_grant::Model, role: &role::Model, login: String) -> GrantView {
     GrantView {
         id: grant.id,
-        address,
+        address: login,
         role_id: role.id,
         role_name: role.name.clone(),
         all_domains: grant.all_domains,
@@ -764,7 +764,22 @@ async fn grant_view(
     }
 }
 
-/// Gives a mailbox a role over all domains or a list of them.
+/// A user found by mailbox address or by login.
+async fn find_user(state: &AppState, who: &str) -> Result<user::Model, ApiError> {
+    let who = who.trim().to_ascii_lowercase();
+    let found = user::Entity::find()
+        .filter(user::Column::Login.eq(&who))
+        .one(&state.db)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| not_found("No user has that address or login"))?;
+    if !found.active {
+        return Err(conflict("That user is deactivated"));
+    }
+    Ok(found)
+}
+
+/// Gives a user a role over all domains or a list of them.
 #[utoipa::path(
     post,
     path = "/api/admin/grants",
@@ -803,17 +818,9 @@ pub async fn create_grant(
             "admins.manage and every permission of this role, over those domains",
         ));
     }
-    let Some(target) = mailcore::repo::find_mailbox(&state.db, body.address.trim())
-        .await
-        .map_err(db_error)?
-    else {
-        return Err(not_found("No mailbox has that address"));
-    };
-    if !target.active {
-        return Err(conflict("That mailbox is deactivated"));
-    }
+    let target = find_user(&state, &body.address).await?;
     if role_grant::Entity::find()
-        .filter(role_grant::Column::MailboxId.eq(target.id))
+        .filter(role_grant::Column::UserId.eq(target.id))
         .filter(role_grant::Column::RoleId.eq(role.id))
         .one(&state.db)
         .await
@@ -821,16 +828,16 @@ pub async fn create_grant(
         .is_some()
     {
         return Err(conflict(
-            "That mailbox already has this role; edit or revoke the grant",
+            "That user already has this role; edit or revoke the grant",
         ));
     }
     let row = role_grant::ActiveModel {
         id: Set(Uuid::now_v7()),
-        mailbox_id: Set(target.id),
+        user_id: Set(target.id),
         role_id: Set(role.id),
         all_domains: Set(all),
         domains: Set(access::to_json(&domains)),
-        granted_by: Set(principal.mailbox_scope()),
+        granted_by: Set(principal.subject(&state).await?),
         created_at: Set(Utc::now()),
     }
     .insert(&state.db)
@@ -841,14 +848,14 @@ pub async fn create_grant(
         &principal.actor(),
         ip.as_deref(),
         "grant.create",
-        &target.address,
+        &target.login,
         Some(serde_json::json!({ "role": role.name, "all_domains": all, "domains": domains })),
     )
     .await;
     Ok((
         StatusCode::CREATED,
         Json(DataResponse {
-            data: grant_view(&state, row, &role, target.address).await,
+            data: grant_view(row, &role, target.login),
         }),
     )
         .into_response())
@@ -857,7 +864,7 @@ pub async fn create_grant(
 async fn load_grant(
     state: &AppState,
     id: Uuid,
-) -> Result<(role_grant::Model, role::Model, mailbox::Model), ApiError> {
+) -> Result<(role_grant::Model, role::Model, user::Model), ApiError> {
     let grant = role_grant::Entity::find_by_id(id)
         .one(&state.db)
         .await
@@ -868,11 +875,11 @@ async fn load_grant(
         .await
         .map_err(db_error)?
         .ok_or_else(|| not_found("Unknown role"))?;
-    let holder = mailbox::Entity::find_by_id(grant.mailbox_id)
+    let holder = user::Entity::find_by_id(grant.user_id)
         .one(&state.db)
         .await
         .map_err(db_error)?
-        .ok_or_else(|| not_found("Unknown mailbox"))?;
+        .ok_or_else(|| not_found("Unknown user"))?;
     Ok((grant, role, holder))
 }
 
@@ -916,7 +923,7 @@ pub async fn update_grant(
     }
     // Narrowing the last master's reach would lock everyone out of global areas.
     if role.system && !all {
-        protect_last_master(&state, holder.id, None).await?;
+        protect_last_master(&state, holder.id).await?;
     }
     let mut row: role_grant::ActiveModel = grant.into();
     row.all_domains = Set(all);
@@ -927,17 +934,17 @@ pub async fn update_grant(
         &principal.actor(),
         ip.as_deref(),
         "grant.update",
-        &holder.address,
+        &holder.login,
         Some(serde_json::json!({ "role": role.name, "all_domains": all, "domains": domains })),
     )
     .await;
     Ok(Json(DataResponse {
-        data: grant_view(&state, updated, &role, holder.address).await,
+        data: grant_view(updated, &role, holder.login),
     })
     .into_response())
 }
 
-/// Takes a role back from a mailbox.
+/// Takes a role back from a user.
 #[utoipa::path(
     delete,
     path = "/api/admin/grants/{id}",
@@ -970,7 +977,7 @@ pub async fn delete_grant(
         return Err(forbidden("reach over this grant"));
     }
     if role.system && grant.all_domains {
-        protect_last_master(&state, holder.id, None).await?;
+        protect_last_master(&state, holder.id).await?;
     }
     role_grant::Entity::delete_by_id(id)
         .exec(&state.db)
@@ -981,8 +988,326 @@ pub async fn delete_grant(
         &principal.actor(),
         ip.as_deref(),
         "grant.delete",
-        &holder.address,
+        &holder.login,
         Some(serde_json::json!({ "role": role.name })),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserView {
+    pub id: Uuid,
+    pub login: String,
+    /// The mailbox the user owns; absent for a user with no mailbox.
+    pub mailbox: Option<String>,
+    pub active: bool,
+    /// The roles the user holds (none is fine: a user need not be an admin).
+    pub roles: Vec<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateUserRequest {
+    pub login: String,
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateUserRequest {
+    pub password: Option<String>,
+    pub active: Option<bool>,
+}
+
+const MIN_PASSWORD: usize = 10;
+
+fn valid_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.chars().count() <= 64
+        && login
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+}
+
+/// Everyone who can sign in, with the roles they hold.
+#[utoipa::path(
+    get,
+    path = "/api/admin/users",
+    tag = "admin",
+    responses((status = 200, description = "Users", body = ListResponse<UserView>))
+)]
+pub async fn list_users(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Result<Response, ApiError> {
+    principal.require(&state, "users.manage", None).await?;
+    let users = user::Entity::find()
+        .order_by_asc(user::Column::Login)
+        .all(&state.db)
+        .await
+        .map_err(db_error)?;
+    let boxes: HashMap<Uuid, String> = mailbox::Entity::find()
+        .all(&state.db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|m| (m.user_id, m.address))
+        .collect();
+    let roles: HashMap<Uuid, String> = role::Entity::find()
+        .all(&state.db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|r| (r.id, r.name))
+        .collect();
+    let mut held: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for grant in role_grant::Entity::find()
+        .all(&state.db)
+        .await
+        .map_err(db_error)?
+    {
+        if let Some(name) = roles.get(&grant.role_id) {
+            held.entry(grant.user_id).or_default().push(name.clone());
+        }
+    }
+    let data: Vec<_> = users
+        .into_iter()
+        .map(|u| UserView {
+            mailbox: boxes.get(&u.id).cloned(),
+            roles: held.remove(&u.id).unwrap_or_default(),
+            id: u.id,
+            login: u.login,
+            active: u.active,
+            created_at: u.created_at,
+        })
+        .collect();
+    let total = data.len() as i64;
+    Ok(ListResponse::page(data, Some(total), total.max(1) as u64, None).into_response())
+}
+
+/// Makes a user that has no mailbox: it signs in with its own password and
+/// can never reach webmail. It holds no permission until one is granted.
+#[utoipa::path(
+    post,
+    path = "/api/admin/users",
+    tag = "admin",
+    request_body = CreateUserRequest,
+    responses(
+        (status = 201, description = "Created", body = DataResponse<UserView>),
+        (status = 409, description = "The login is taken")
+    )
+)]
+pub async fn create_user(
+    State(state): State<AppState>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    Json(body): Json<CreateUserRequest>,
+) -> Result<Response, ApiError> {
+    principal.require(&state, "users.manage", None).await?;
+    let login = body.login.trim().to_ascii_lowercase();
+    if !valid_login(&login) {
+        return Err(bad_request(
+            "A login is 1 to 64 characters: letters, digits, dot, dash, underscore",
+        ));
+    }
+    if body.password.chars().count() < MIN_PASSWORD {
+        return Err(bad_request(format!(
+            "A password needs at least {MIN_PASSWORD} characters"
+        )));
+    }
+    if user::Entity::find()
+        .filter(user::Column::Login.eq(&login))
+        .one(&state.db)
+        .await
+        .map_err(db_error)?
+        .is_some()
+    {
+        return Err(conflict("That login is taken"));
+    }
+    let now = Utc::now();
+    let created = user::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        login: Set(login.clone()),
+        password_hash: Set(mailcore::auth::hash_password(&body.password).map_err(db_error)?),
+        active: Set(true),
+        display_name: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&state.db)
+    .await
+    .map_err(db_error)?;
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "user.create",
+        &format!("user:{login}"),
+        None,
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        Json(DataResponse {
+            data: UserView {
+                id: created.id,
+                login: created.login,
+                mailbox: None,
+                active: true,
+                roles: Vec::new(),
+                created_at: created.created_at,
+            },
+        }),
+    )
+        .into_response())
+}
+
+/// Every grant of the user must be within the caller's reach, so a user that
+/// holds more than the caller does cannot be reset or removed by them.
+async fn user_within_reach(
+    state: &AppState,
+    access: &Access,
+    user_id: Uuid,
+) -> Result<bool, ApiError> {
+    let grants = role_grant::Entity::find()
+        .filter(role_grant::Column::UserId.eq(user_id))
+        .all(&state.db)
+        .await
+        .map_err(db_error)?;
+    for grant in grants {
+        let Some(role) = role::Entity::find_by_id(grant.role_id)
+            .one(&state.db)
+            .await
+            .map_err(db_error)?
+        else {
+            continue;
+        };
+        if !may_handle(
+            access,
+            "admins.manage",
+            &access::role_permissions(&role),
+            grant.all_domains,
+            &domains_of(&grant.domains),
+        ) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Sets a user's password or active flag.
+#[utoipa::path(
+    patch,
+    path = "/api/admin/users/{id}",
+    tag = "admin",
+    request_body = UpdateUserRequest,
+    params(("id" = Uuid, Path, description = "User id")),
+    responses(
+        (status = 200, description = "Updated"),
+        (status = 403, description = "Beyond the caller's own reach"),
+        (status = 409, description = "It is the last master")
+    )
+)]
+pub async fn update_user(
+    State(state): State<AppState>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateUserRequest>,
+) -> Result<Response, ApiError> {
+    let access = principal.require(&state, "users.manage", None).await?;
+    let existing = user::Entity::find_by_id(id)
+        .one(&state.db)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| not_found("Unknown user"))?;
+    if !user_within_reach(&state, &access, id).await? {
+        return Err(forbidden("reach over everything this user holds"));
+    }
+    if body.active == Some(false) {
+        protect_last_master(&state, id).await?;
+    }
+    let mut row: user::ActiveModel = existing.clone().into();
+    if let Some(password) = body.password.as_deref() {
+        if password.chars().count() < MIN_PASSWORD {
+            return Err(bad_request(format!(
+                "A password needs at least {MIN_PASSWORD} characters"
+            )));
+        }
+        row.password_hash = Set(mailcore::auth::hash_password(password).map_err(db_error)?);
+    }
+    if let Some(active) = body.active {
+        row.active = Set(active);
+    }
+    row.updated_at = Set(Utc::now());
+    row.update(&state.db).await.map_err(db_error)?;
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "user.update",
+        &format!("user:{}", existing.login),
+        Some(serde_json::json!({
+            "password": body.password.is_some(),
+            "active": body.active,
+        })),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Deletes a user that has no mailbox (a mailbox's owner goes with the mailbox).
+#[utoipa::path(
+    delete,
+    path = "/api/admin/users/{id}",
+    tag = "admin",
+    params(("id" = Uuid, Path, description = "User id")),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 403, description = "Beyond the caller's own reach"),
+        (status = 409, description = "It owns a mailbox, or is the last master")
+    )
+)]
+pub async fn delete_user(
+    State(state): State<AppState>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let access = principal.require(&state, "users.manage", None).await?;
+    let existing = user::Entity::find_by_id(id)
+        .one(&state.db)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| not_found("Unknown user"))?;
+    if access::mailbox_of_user(&state.db, id)
+        .await
+        .map_err(db_error)?
+        .is_some()
+    {
+        return Err(conflict(
+            "This user owns a mailbox; delete the mailbox instead",
+        ));
+    }
+    if !user_within_reach(&state, &access, id).await? {
+        return Err(forbidden("reach over everything this user holds"));
+    }
+    protect_last_master(&state, id).await?;
+    user::Entity::delete_by_id(id)
+        .exec(&state.db)
+        .await
+        .map_err(db_error)?;
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "user.delete",
+        &format!("user:{}", existing.login),
+        None,
     )
     .await;
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -1135,7 +1460,7 @@ pub async fn create_api_key(
         role_id: Set(role.id),
         all_domains: Set(all),
         domains: Set(access::to_json(&domains)),
-        created_by: Set(principal.mailbox_scope()),
+        created_by: Set(principal.subject(&state).await?),
         created_at: Set(Utc::now()),
         last_used_at: Set(None),
         revoked_at: Set(None),

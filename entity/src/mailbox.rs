@@ -10,7 +10,6 @@ pub struct Model {
     pub address: String,
     pub domain_id: Uuid,
     pub local_part: String,
-    pub password_hash: String,
     /// IMAP UIDVALIDITY for this mailbox's UID space.
     pub uid_validity: i32,
     /// Appended to new messages composed from this mailbox.
@@ -23,6 +22,8 @@ pub struct Model {
     /// Running total of the bytes stored for this mailbox.
     pub used_bytes: i64,
     pub active: bool,
+    /// The user that owns this mailbox and its password (see `user`).
+    pub user_id: Uuid,
     pub created_at: chrono::DateTime<Utc>,
     pub updated_at: chrono::DateTime<Utc>,
 }

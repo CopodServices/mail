@@ -27,6 +27,9 @@ pub const PERMISSIONS: &[PermissionInfo] = &[
     p("domains.create", false),
     p("domains.update", true),
     p("domains.delete", true),
+    // Storage quota and mailbox cap of a whole domain: set by the master side only,
+    // never by the operators who divide that quota among mailboxes.
+    p("domains.limits", false),
     p("mailboxes.read", true),
     p("mailboxes.create", true),
     p("mailboxes.update", true),
@@ -34,6 +37,7 @@ pub const PERMISSIONS: &[PermissionInfo] = &[
     p("mailboxes.reset_password", true),
     p("roles.manage", true),
     p("admins.manage", true),
+    p("users.manage", false),
     p("apikeys.manage", true),
     p("audit.read", true),
     p("stats.read", false),

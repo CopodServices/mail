@@ -11,6 +11,7 @@ import {
 	ScrollText,
 	ShieldAlert,
 	ShieldCheck,
+	UserRound,
 	Users,
 	X,
 } from "lucide-solid";
@@ -86,6 +87,12 @@ const NAV: {
 		label: "admin.nav.roles",
 		icon: ShieldCheck,
 		needs: "roles.manage",
+	},
+	{
+		href: "/admin/users",
+		label: "admin.nav.users",
+		icon: UserRound,
+		needs: "users.manage",
 	},
 	{
 		href: "/admin/admins",
@@ -230,6 +237,13 @@ export function AdminShell(props: ParentProps) {
 					>
 						{t("admin.forbidden.back")}
 					</A>
+					<button
+						type="button"
+						class="text-xs text-neutral-500 hover:underline"
+						onClick={() => void signOut()}
+					>
+						{t("admin.nav.signOut")}
+					</button>
 				</div>
 			}
 		>
@@ -285,13 +299,15 @@ export function AdminShell(props: ParentProps) {
 												? t("admin.admins.role.master")
 												: t("admin.admins.role.sub")}
 										</p>
-										<A
-											href="/inbox"
-											class="mt-1 inline-flex items-center gap-1 text-xs text-blue-700 hover:underline"
-										>
-											<MailOpen class="h-3 w-3" />
-											{t("admin.nav.backToMail")}
-										</A>
+										<Show when={session().hasMailbox}>
+											<A
+												href="/inbox"
+												class="mt-1 inline-flex items-center gap-1 text-xs text-blue-700 hover:underline"
+											>
+												<MailOpen class="h-3 w-3" />
+												{t("admin.nav.backToMail")}
+											</A>
+										</Show>
 									</div>
 									<Button
 										variant="ghost"

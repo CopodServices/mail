@@ -10,6 +10,8 @@ export type ScopeView = { all: boolean; domains: string[] };
 export type AdminSession = {
 	actor: string;
 	isMaster: boolean;
+	/** False for a user with no mailbox: it has no webmail to go back to. */
+	hasMailbox: boolean;
 	/** Every permission held, with the domains it reaches. */
 	permissions: Record<string, ScopeView>;
 };
@@ -22,6 +24,16 @@ export type Role = {
 	permissions: string[];
 	system: boolean;
 	editable: boolean;
+	created_at: string;
+};
+
+export type AdminUser = {
+	id: string;
+	login: string;
+	/** The mailbox the user owns; null for a user with no mailbox. */
+	mailbox: string | null;
+	active: boolean;
+	roles: string[];
 	created_at: string;
 };
 
@@ -56,6 +68,14 @@ export type Domain = {
 	active: boolean;
 	created_at?: string;
 	mailbox_count: number;
+	/** Storage the domain's mailboxes may be given in total; 0 is unlimited. */
+	quota_bytes: number;
+	/** Mailboxes the domain may hold; 0 is unlimited. */
+	max_mailboxes: number;
+	/** Quota already handed out to its mailboxes. */
+	allocated_bytes: number;
+	/** Bytes its mailboxes hold now. */
+	used_bytes: number;
 };
 
 export type Mailbox = {

@@ -37,6 +37,7 @@ const ROUTES = [
 	"/admin/audit",
 	"/admin/roles",
 	"/admin/admins",
+	"/admin/users",
 	"/admin/api-keys",
 ];
 

@@ -165,7 +165,6 @@ the MTA's stored messages stay immutable.
 | DATABASE_URL | PostgreSQL connection for the mail database |
 | SESSION_SECRET | HS256 key for webmail session cookies |
 | SESSION_COOKIE_SECURE | Marks the session cookie Secure (default true) |
-| ADMIN_BOOTSTRAP_ADDRESS | Mailbox made the first master admin when none exists (created with MAIL_BOOTSTRAP_PASSWORD if missing) |
 | SMTP_LISTEN / SUBMISSION_LISTEN | Listener addresses (0.0.0.0:2525 / :2587) |
 | IMAP_LISTEN / POP3_LISTEN | Reader listener addresses; unset leaves that reader out entirely (0.0.0.0:993 / :995 in production, :1993 / :1995 locally) |
 | MAIL_HOSTNAME | EHLO name of this server |
@@ -338,8 +337,12 @@ Mailflare attribution.
 ## Admin area
 
 The admin area is part of the webmail, at `/admin` on the same host (for
-example https://webmail.example.com/admin). There is one identity: a mailbox
-and its password. A signed-in mailbox that holds no admin grant gets 403
+example https://webmail.example.com/admin). There is one identity, a **user**: every mailbox
+is owned by a user (its address is the login, its password the one credential for
+webmail, IMAP, POP3 and SMTP), and a user may also exist **without a mailbox**,
+signing in with its own password to reach `/admin` only, never webmail.
+What a user can do comes purely from the roles granted to it; one with none can
+sign in but gets 403 on `/admin`. A signed-in mailbox that holds no admin grant gets 403
 (nginx checks `GET /api/admin/session` before serving `/admin`, and the API
 enforces every permission itself).
 
@@ -351,4 +354,25 @@ enforces every permission itself).
   is shown once, and can be revoked.
 - Pages: overview, domains, mailboxes, queue, spam engine, audit log, roles,
   admins, API keys; a menu entry shows only if the admin holds its permission.
-- The first master is `ADMIN_BOOTSTRAP_ADDRESS`; the last master is protected.
+- **Users** (no mailbox) are created in the admin area; a mailbox's owner exists
+  from the moment the mailbox does.
+- No admin is ever seeded. Grant the first master by hand, once, on the database
+  (use the mailbox address, or a new login), then manage everything from `/admin`.
+  The last master is protected.
+
+```sql
+-- an existing mailbox becomes master
+INSERT INTO role_grants (id, user_id, role_id, all_domains, domains)
+SELECT gen_random_uuid(), u.id, r.id, true, '[]'
+FROM users u, roles r
+WHERE u.login = 'you@example.com' AND r.name = 'master';
+
+-- or a user with no mailbox: hash the password offline with
+--   echo -n 'a-long-password' | mail hash-password
+INSERT INTO users (id, login, password_hash, active)
+VALUES (gen_random_uuid(), 'ops', '<hash>', true);
+-- then the same grant with u.login = 'ops'
+```
+
+The `master` role is created by the server on startup. `mail hash-password`
+reads the password from stdin, prints an argon2 hash and touches no database.

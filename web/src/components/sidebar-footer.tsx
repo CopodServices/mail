@@ -1,7 +1,8 @@
 import { useNavigate } from "@solidjs/router";
-import { HardDrive, Keyboard, LogOut } from "lucide-solid";
-import { Show } from "solid-js";
+import { HardDrive, Keyboard, LogOut, ShieldCheck } from "lucide-solid";
+import { createResource, Show } from "solid-js";
 import { useMailboxStorage } from "@/hooks/use-mailbox-storage";
+import { apiUrl } from "@/lib/api/base";
 import { signOut } from "@/lib/api/session";
 import { LOGIN_PATH } from "@/lib/api/session-utils";
 import { cn } from "@/lib/utils";
@@ -11,6 +12,19 @@ import { useShortcuts } from "./shortcuts";
 import { storageLabel, storagePercent } from "./sidebar-footer-utils";
 import { useSidebar } from "./sidebar-state";
 import { Tooltip } from "./ui/tooltip";
+
+/** Whether the signed-in mailbox may open the admin area (any grant at all). */
+async function fetchIsAdmin(): Promise<boolean> {
+	try {
+		const response = await fetch(apiUrl("/api/admin/session"), {
+			credentials: "same-origin",
+			cache: "no-store",
+		});
+		return response.ok;
+	} catch {
+		return false;
+	}
+}
 
 /** Sidebar footer: the mailbox storage meter, quick keys and the account menu. */
 export function SidebarFooter() {
@@ -23,6 +37,7 @@ export function SidebarFooter() {
 		() => !mailbox.isLoading,
 	);
 	const shortcuts = useShortcuts();
+	const [isAdmin] = createResource(fetchIsAdmin);
 
 	const label = () => {
 		const current = storage();
@@ -113,6 +128,15 @@ export function SidebarFooter() {
 							?
 						</kbd>
 					</button>
+				</Show>
+				<Show when={isAdmin()}>
+					<a
+						href="/admin"
+						class="flex items-center gap-1.5 w-full px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 rounded-lg transition-colors"
+					>
+						<ShieldCheck class="w-3.5 h-3.5 text-neutral-400" />
+						{t("session.admin")}
+					</a>
 				</Show>
 				<button
 					type="button"

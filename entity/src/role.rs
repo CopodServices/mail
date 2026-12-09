@@ -14,8 +14,8 @@ pub struct Model {
     pub permissions: Json,
     /// The built-in master role: kept in step with the catalogue, never edited.
     pub system: bool,
-    /// The mailbox that created it; a role may be edited by its owner.
-    pub owner_mailbox_id: Option<Uuid>,
+    /// The user that created it; a role may be edited by its owner.
+    pub owner_user_id: Option<Uuid>,
     pub created_at: chrono::DateTime<Utc>,
     pub updated_at: chrono::DateTime<Utc>,
 }

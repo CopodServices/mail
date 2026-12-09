@@ -11,3 +11,4 @@ pub mod role;
 pub mod role_grant;
 pub mod setting;
 pub mod template;
+pub mod user;

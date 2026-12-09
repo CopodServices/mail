@@ -9,6 +9,10 @@ pub struct Model {
     #[sea_orm(unique)]
     pub name: String,
     pub active: bool,
+    /// Total storage the domain's mailboxes may be given (0 for unlimited).
+    pub quota_bytes: i64,
+    /// How many mailboxes the domain may hold (0 for unlimited).
+    pub max_mailboxes: i32,
     pub created_at: chrono::DateTime<Utc>,
     pub updated_at: chrono::DateTime<Utc>,
 }

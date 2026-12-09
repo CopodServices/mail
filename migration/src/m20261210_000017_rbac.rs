@@ -10,26 +10,49 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let conn = manager.get_connection();
         for statement in [
+            "ALTER TABLE domains ADD COLUMN IF NOT EXISTS quota_bytes bigint NOT NULL DEFAULT 0",
+            "ALTER TABLE domains ADD COLUMN IF NOT EXISTS max_mailboxes integer NOT NULL DEFAULT 0",
+            "CREATE TABLE IF NOT EXISTS users (
+                id uuid PRIMARY KEY,
+                login varchar NOT NULL UNIQUE,
+                password_hash varchar NOT NULL,
+                active boolean NOT NULL DEFAULT true,
+                display_name varchar NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                updated_at timestamptz NOT NULL DEFAULT now()
+            )",
+            "ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS user_id uuid NULL REFERENCES users(id) ON DELETE SET NULL",
+            // Every existing mailbox becomes the user that owns it: the address is the
+            // login and the password hash moves over. Nobody is made an admin here.
+            "INSERT INTO users (id, login, password_hash, active, created_at, updated_at)
+             SELECT gen_random_uuid(), address, password_hash, true, now(), now()
+             FROM mailboxes WHERE user_id IS NULL
+             ON CONFLICT (login) DO NOTHING",
+            "UPDATE mailboxes m SET user_id = u.id FROM users u
+             WHERE u.login = m.address AND m.user_id IS NULL",
+            "ALTER TABLE mailboxes ALTER COLUMN user_id SET NOT NULL",
+            "ALTER TABLE mailboxes DROP COLUMN IF EXISTS password_hash",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_mailboxes_user ON mailboxes (user_id)",
             "CREATE TABLE IF NOT EXISTS roles (
                 id uuid PRIMARY KEY,
                 name varchar NOT NULL UNIQUE,
                 permissions jsonb NOT NULL DEFAULT '[]',
                 system boolean NOT NULL DEFAULT false,
-                owner_mailbox_id uuid NULL REFERENCES mailboxes(id) ON DELETE SET NULL,
+                owner_user_id uuid NULL REFERENCES users(id) ON DELETE SET NULL,
                 created_at timestamptz NOT NULL DEFAULT now(),
                 updated_at timestamptz NOT NULL DEFAULT now()
             )",
             "CREATE TABLE IF NOT EXISTS role_grants (
                 id uuid PRIMARY KEY,
-                mailbox_id uuid NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 role_id uuid NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
                 all_domains boolean NOT NULL DEFAULT false,
                 domains jsonb NOT NULL DEFAULT '[]',
                 granted_by uuid NULL,
                 created_at timestamptz NOT NULL DEFAULT now(),
-                UNIQUE (mailbox_id, role_id)
+                UNIQUE (user_id, role_id)
             )",
-            "CREATE INDEX IF NOT EXISTS idx_role_grants_mailbox ON role_grants (mailbox_id)",
+            "CREATE INDEX IF NOT EXISTS idx_role_grants_user ON role_grants (user_id)",
             "CREATE TABLE IF NOT EXISTS api_keys (
                 id uuid PRIMARY KEY,
                 name varchar NOT NULL,
@@ -67,6 +90,18 @@ impl MigrationTrait for Migration {
             conn.execute_unprepared(&format!("DROP TABLE IF EXISTS {table}"))
                 .await?;
         }
+        conn.execute_unprepared(
+            "ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS password_hash varchar NOT NULL DEFAULT ''",
+        )
+        .await?;
+        conn.execute_unprepared(
+            "UPDATE mailboxes m SET password_hash = u.password_hash FROM users u WHERE u.id = m.user_id",
+        )
+        .await?;
+        conn.execute_unprepared("ALTER TABLE mailboxes DROP COLUMN IF EXISTS user_id")
+            .await?;
+        conn.execute_unprepared("DROP TABLE IF EXISTS users")
+            .await?;
         Ok(())
     }
 }

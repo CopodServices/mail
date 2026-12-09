@@ -244,6 +244,9 @@ function domainOf(address: string): string {
 
 function EditMailboxDialog(props: {
 	mailbox: Mailbox | null;
+	/** Whether the caller may change settings / reset the password here. */
+	canUpdate: boolean;
+	canReset: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSaved: () => Promise<void>;
 }) {
@@ -280,13 +283,15 @@ function EditMailboxDialog(props: {
 
 		// Send only what changed.
 		const patch: MailboxUpdate = {};
-		const name = displayName().trim() || null;
-		if (name !== (mailbox.display_name ?? null)) patch.display_name = name;
-		const forward = forwardTo().trim() || null;
-		if (forward !== (mailbox.forward_to ?? null)) patch.forward_to = forward;
-		if (quotaBytes !== mailbox.quota_bytes) patch.quota_bytes = quotaBytes;
-		if (active() !== mailbox.active) patch.active = active();
-		if (password()) patch.password = password();
+		if (props.canUpdate) {
+			const name = displayName().trim() || null;
+			if (name !== (mailbox.display_name ?? null)) patch.display_name = name;
+			const forward = forwardTo().trim() || null;
+			if (forward !== (mailbox.forward_to ?? null)) patch.forward_to = forward;
+			if (quotaBytes !== mailbox.quota_bytes) patch.quota_bytes = quotaBytes;
+			if (active() !== mailbox.active) patch.active = active();
+		}
+		if (props.canReset && password()) patch.password = password();
 		if (Object.keys(patch).length === 0) {
 			props.onOpenChange(false);
 			return;
@@ -312,68 +317,75 @@ function EditMailboxDialog(props: {
 					<span dir="ltr">{props.mailbox?.address}</span>
 				</DialogDescription>
 				<form onSubmit={submit} class="mt-5 space-y-4">
-					<div class="space-y-1.5">
-						<Label for="display-name">
-							{t("admin.mailboxes.edit.displayName")}
-						</Label>
-						<Input
-							id="display-name"
-							value={displayName()}
-							onInput={(event) => setDisplayName(event.currentTarget.value)}
-						/>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="forward-to">
-							{t("admin.mailboxes.edit.forwardTo")}
-						</Label>
-						<Input
-							id="forward-to"
-							type="email"
-							placeholder={t("admin.mailboxes.edit.forwardPlaceholder")}
-							value={forwardTo()}
-							onInput={(event) => setForwardTo(event.currentTarget.value)}
-						/>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="edit-quota">{t("admin.mailboxes.edit.quota")}</Label>
-						<Input
-							id="edit-quota"
-							placeholder={t("admin.mailboxes.create.quotaPlaceholder")}
-							value={quota()}
-							onInput={(event) => setQuota(event.currentTarget.value)}
-						/>
-						<p class="text-xs text-neutral-500">
-							{t("admin.mailboxes.edit.quotaHint", {
-								used: formatBytes(props.mailbox?.used_bytes ?? 0),
-							})}
-						</p>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="reset-password">
-							{t("admin.mailboxes.edit.newPassword")}
-						</Label>
-						<PasswordField
-							id="reset-password"
-							value={password()}
-							onChange={setPassword}
-							placeholder={t("admin.mailboxes.edit.passwordPlaceholder")}
-						/>
-					</div>
-					<label class="flex items-center gap-2 text-sm">
-						<input
-							type="checkbox"
-							class="h-4 w-4 accent-blue-600"
-							checked={active()}
-							onChange={(event) => setActive(event.currentTarget.checked)}
-						/>
-						{t("admin.mailboxes.edit.activeLabel")}
-					</label>
+					<fieldset disabled={!props.canUpdate} class="space-y-4">
+						<div class="space-y-1.5">
+							<Label for="display-name">
+								{t("admin.mailboxes.edit.displayName")}
+							</Label>
+							<Input
+								id="display-name"
+								value={displayName()}
+								onInput={(event) => setDisplayName(event.currentTarget.value)}
+							/>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="forward-to">
+								{t("admin.mailboxes.edit.forwardTo")}
+							</Label>
+							<Input
+								id="forward-to"
+								type="email"
+								placeholder={t("admin.mailboxes.edit.forwardPlaceholder")}
+								value={forwardTo()}
+								onInput={(event) => setForwardTo(event.currentTarget.value)}
+							/>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="edit-quota">{t("admin.mailboxes.edit.quota")}</Label>
+							<Input
+								id="edit-quota"
+								placeholder={t("admin.mailboxes.create.quotaPlaceholder")}
+								value={quota()}
+								onInput={(event) => setQuota(event.currentTarget.value)}
+							/>
+							<p class="text-xs text-neutral-500">
+								{t("admin.mailboxes.edit.quotaHint", {
+									used: formatBytes(props.mailbox?.used_bytes ?? 0),
+								})}
+							</p>
+						</div>
+						<label class="flex items-center gap-2 text-sm">
+							<input
+								type="checkbox"
+								class="h-4 w-4 accent-blue-600"
+								checked={active()}
+								onChange={(event) => setActive(event.currentTarget.checked)}
+							/>
+							{t("admin.mailboxes.edit.activeLabel")}
+						</label>
+					</fieldset>
+					<Show when={props.canReset}>
+						<div class="space-y-1.5">
+							<Label for="reset-password">
+								{t("admin.mailboxes.edit.newPassword")}
+							</Label>
+							<PasswordField
+								id="reset-password"
+								value={password()}
+								onChange={setPassword}
+								placeholder={t("admin.mailboxes.edit.passwordPlaceholder")}
+							/>
+						</div>
+					</Show>
 					<ErrorNotice message={error()} class="mb-0" />
 					<DialogFooter>
 						<Button variant="outline" onClick={() => props.onOpenChange(false)}>
 							{t("admin.common.cancel")}
 						</Button>
-						<Button type="submit" disabled={busy()}>
+						<Button
+							type="submit"
+							disabled={busy() || !(props.canUpdate || props.canReset)}
+						>
 							{busy() ? t("admin.common.saving") : t("admin.common.save")}
 						</Button>
 					</DialogFooter>
@@ -607,6 +619,18 @@ export default function MailboxesPage() {
 			/>
 			<EditMailboxDialog
 				mailbox={editing()}
+				canUpdate={
+					editing() !== null &&
+					canIn(me, "mailboxes.update", domainOf(editing()?.address ?? ""))
+				}
+				canReset={
+					editing() !== null &&
+					canIn(
+						me,
+						"mailboxes.reset_password",
+						domainOf(editing()?.address ?? ""),
+					)
+				}
 				onOpenChange={(open) => !open && setEditing(null)}
 				onSaved={mailboxes.reload}
 			/>

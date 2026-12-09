@@ -1,6 +1,6 @@
 import { A } from "@solidjs/router";
-import { Plus, Trash2 } from "lucide-solid";
-import { createSignal, For, Show } from "solid-js";
+import { Gauge, Plus, Trash2 } from "lucide-solid";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { useAdmin } from "@/components/admin/admin-shell";
 import { ConfirmDialog } from "@/components/admin/confirm-dialog";
 import {
@@ -13,15 +13,123 @@ import {
 	Th,
 } from "@/components/admin/page";
 import { Button } from "@/components/admin/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogTitle,
+} from "@/components/admin/ui/dialog";
 import { Input } from "@/components/admin/ui/input";
+import { Label } from "@/components/admin/ui/label";
 import { useFormat, useLanguage } from "@/components/language-provider";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { createLoader } from "@/hooks/use-resource";
 import { can, canIn } from "@/lib/admin/access";
 import { api, errorMessage } from "@/lib/admin/client";
-import { isDomainName } from "@/lib/admin/format";
+import {
+	formatBytes,
+	isDomainName,
+	parseQuota,
+	quotaInput,
+} from "@/lib/admin/format";
 import type { Domain } from "@/lib/admin/types";
+
+/** The domain's total quota and mailbox cap, set by whoever holds domains.limits. */
+function LimitsDialog(props: {
+	domain: Domain | null;
+	onOpenChange: (open: boolean) => void;
+	onSaved: () => Promise<void>;
+}) {
+	const { t } = useLanguage();
+	const [quota, setQuota] = createSignal("");
+	const [max, setMax] = createSignal("");
+	const [error, setError] = createSignal<string | null>(null);
+	const [busy, setBusy] = createSignal(false);
+
+	createEffect(
+		on(
+			() => props.domain,
+			(domain) => {
+				if (!domain) return;
+				setQuota(quotaInput(domain.quota_bytes));
+				setMax(domain.max_mailboxes > 0 ? String(domain.max_mailboxes) : "");
+				setError(null);
+			},
+		),
+	);
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		const domain = props.domain;
+		if (!domain) return;
+		const quotaBytes = parseQuota(quota());
+		const maxCount = max().trim() === "" ? 0 : Number(max());
+		if (quotaBytes === null) return setError(t("admin.mailboxes.error.quota"));
+		if (!Number.isInteger(maxCount) || maxCount < 0)
+			return setError(t("admin.domains.limits.errorMax"));
+		setBusy(true);
+		setError(null);
+		try {
+			await api.domains.setLimits(domain.name, {
+				quota_bytes: quotaBytes,
+				max_mailboxes: maxCount,
+			});
+			await props.onSaved();
+			props.onOpenChange(false);
+		} catch (err) {
+			setError(errorMessage(err, t));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<Dialog open={props.domain !== null} onOpenChange={props.onOpenChange}>
+			<DialogContent>
+				<DialogTitle>
+					{t("admin.domains.limits.title", { name: props.domain?.name })}
+				</DialogTitle>
+				<DialogDescription>
+					{t("admin.domains.limits.description", {
+						given: formatBytes(props.domain?.allocated_bytes ?? 0),
+					})}
+				</DialogDescription>
+				<form onSubmit={submit} class="mt-4 space-y-4">
+					<ErrorNotice message={error()} />
+					<div class="space-y-1.5">
+						<Label for="domain-quota">{t("admin.domains.limits.quota")}</Label>
+						<Input
+							id="domain-quota"
+							placeholder={t("admin.mailboxes.create.quotaPlaceholder")}
+							value={quota()}
+							onInput={(event) => setQuota(event.currentTarget.value)}
+						/>
+					</div>
+					<div class="space-y-1.5">
+						<Label for="domain-max">{t("admin.domains.limits.max")}</Label>
+						<Input
+							id="domain-max"
+							inputmode="numeric"
+							placeholder={t("admin.domains.limits.unlimited")}
+							value={max()}
+							onInput={(event) => setMax(event.currentTarget.value)}
+						/>
+					</div>
+					<DialogFooter>
+						<Button variant="outline" onClick={() => props.onOpenChange(false)}>
+							{t("admin.common.cancel")}
+						</Button>
+						<Button type="submit" disabled={busy()}>
+							{busy() ? t("admin.common.saving") : t("admin.common.save")}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
 
 export default function DomainsPage() {
 	const { t } = useLanguage();
@@ -31,13 +139,16 @@ export default function DomainsPage() {
 	const canChange = (domain: Domain) =>
 		canIn(me, "domains.update", domain.name) ||
 		canIn(me, "domains.delete", domain.name);
-	const showActions = () => (domains.data() ?? []).some(canChange);
+	const canLimit = () => can(me, "domains.limits");
+	const showActions = () =>
+		canLimit() || (domains.data() ?? []).some(canChange);
 	const domains = createLoader(() => api.domains.list());
 	const [name, setName] = createSignal("");
 	const [busy, setBusy] = createSignal(false);
 	const [actionError, setActionError] = createSignal<string | null>(null);
 	const [toggling, setToggling] = createSignal<Domain | null>(null);
 	const [deleting, setDeleting] = createSignal<Domain | null>(null);
+	const [limiting, setLimiting] = createSignal<Domain | null>(null);
 
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
@@ -106,6 +217,7 @@ export default function DomainsPage() {
 										<Th>{t("admin.domains.col.domain")}</Th>
 										<Th>{t("admin.common.status")}</Th>
 										<Th>{t("admin.domains.col.mailboxes")}</Th>
+										<Th>{t("admin.domains.col.quota")}</Th>
 										<Th>{t("admin.domains.col.added")}</Th>
 										<Show when={showActions()}>
 											<Th class="text-end">{t("admin.common.actions")}</Th>
@@ -140,6 +252,15 @@ export default function DomainsPage() {
 													>
 														{domain.mailbox_count}
 													</A>
+													{domain.max_mailboxes > 0
+														? ` / ${domain.max_mailboxes}`
+														: ""}
+												</Td>
+												<Td class="text-neutral-600">
+													{formatBytes(domain.allocated_bytes)}
+													{domain.quota_bytes > 0
+														? ` / ${formatBytes(domain.quota_bytes)}`
+														: ` / ${t("admin.domains.limits.unlimited")}`}
 												</Td>
 												<Td class="text-neutral-500">
 													{fmt.dateTime(domain.created_at)}
@@ -147,6 +268,18 @@ export default function DomainsPage() {
 												<Show when={showActions()}>
 													<Td class="text-end">
 														<div class="flex justify-end gap-1">
+															<Show when={canLimit()}>
+																<Button
+																	variant="ghost"
+																	size="icon"
+																	aria-label={t("admin.domains.limits.title", {
+																		name: domain.name,
+																	})}
+																	onClick={() => setLimiting(domain)}
+																>
+																	<Gauge class="h-4 w-4" />
+																</Button>
+															</Show>
 															<Show
 																when={canIn(me, "domains.update", domain.name)}
 															>
@@ -187,6 +320,11 @@ export default function DomainsPage() {
 				</Show>
 			</Card>
 
+			<LimitsDialog
+				domain={limiting()}
+				onOpenChange={(open) => !open && setLimiting(null)}
+				onSaved={domains.reload}
+			/>
 			<ConfirmDialog
 				open={toggling() !== null}
 				onOpenChange={(open) => !open && setToggling(null)}

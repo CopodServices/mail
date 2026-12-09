@@ -1,6 +1,7 @@
 import { csrfHeaders, loginHref } from "@/lib/admin/session";
 import type {
 	AdminSession,
+	AdminUser,
 	ApiKey,
 	AuditEntry,
 	CreatedApiKey,
@@ -151,6 +152,7 @@ const page = <T>(envelope: ListEnvelope<T>): Page<T> => ({
 type SessionWire = {
 	actor: string;
 	is_master: boolean;
+	has_mailbox: boolean;
 	permissions: Record<string, { all: boolean; domains: string[] }>;
 };
 
@@ -177,6 +179,7 @@ export const api = {
 					session: {
 						actor: wire.actor,
 						isMaster: wire.is_master,
+						hasMailbox: wire.has_mailbox,
 						permissions: wire.permissions,
 					},
 				};
@@ -207,6 +210,17 @@ export const api = {
 				await request<{ data: Domain }>("PATCH", apiPath("domains", name), {
 					active,
 				}),
+			),
+		setLimits: async (
+			name: string,
+			limits: { quota_bytes: number; max_mailboxes: number },
+		) =>
+			data(
+				await request<{ data: Domain }>(
+					"PATCH",
+					apiPath("domains", name),
+					limits,
+				),
 			),
 		remove: (name: string) => request<void>("DELETE", apiPath("domains", name)),
 	},
@@ -301,6 +315,18 @@ export const api = {
 			),
 		remove: (id: string) =>
 			request<void>("DELETE", apiPath("admin", "roles", id)),
+	},
+	users: {
+		list: async () =>
+			(await request<ListEnvelope<AdminUser>>("GET", "/api/admin/users")).data,
+		create: async (input: { login: string; password: string }) =>
+			data(
+				await request<{ data: AdminUser }>("POST", "/api/admin/users", input),
+			),
+		update: (id: string, input: { password?: string; active?: boolean }) =>
+			request<void>("PATCH", apiPath("admin", "users", id), input),
+		remove: (id: string) =>
+			request<void>("DELETE", apiPath("admin", "users", id)),
 	},
 	grants: {
 		list: async () =>

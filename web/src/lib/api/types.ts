@@ -53,9 +53,12 @@ export type MessageNeighbors = {
 
 /** The mailbox behind a signed-in webmail session. */
 export type SessionMailbox = {
-	mailbox_id: string;
+	/** Absent for a user who has no mailbox (admin area only). */
+	mailbox_id?: string | null;
+	/** The mailbox address, or the login of a user without one. */
 	address: string;
 	domain: string;
+	kind: "mailbox" | "user";
 };
 
 /** One mailbox's storage meter, from GET /api/mailboxes. */

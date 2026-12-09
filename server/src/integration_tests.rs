@@ -39,7 +39,7 @@ async fn make_key(
         name: Set(format!("{name}-{}", Uuid::now_v7().simple())),
         permissions: Set(serde_json::json!(permissions)),
         system: Set(false),
-        owner_mailbox_id: Set(None),
+        owner_user_id: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -72,7 +72,6 @@ fn test_config() -> Config {
             .unwrap_or_else(|_| "postgres://cpod:cpod@localhost:5432/cpod".to_string()),
         session_secret: "test-session-secret".to_string(),
         session_cookie_secure: false,
-        admin_bootstrap_address: None,
         server_port: 0,
         smtp_listen: "127.0.0.1:0".to_string(),
         submission_listen: "127.0.0.1:0".to_string(),
@@ -3417,6 +3416,549 @@ async fn rbac_scopes_sub_admins_and_blocks_escalation() {
         .await;
     let _ = entity::domain::Entity::delete_many()
         .filter(entity::domain::Column::Name.is_in([d1, d2]))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn a_user_without_a_mailbox_administers_but_never_reads_mail() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: MailStore::new(&config.s3).unwrap(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    crate::access::ensure_master_role(&db).await.unwrap();
+    let tag = Uuid::now_v7().simple().to_string();
+    let domain = format!("nomail-{tag}.test");
+    let address = format!("holder@{domain}");
+    repo::create_mailbox(&db, &address, "mailbox-secret")
+        .await
+        .unwrap();
+    let master_key = make_key(&db, "nomail-master", &all_permissions(), true, &[]).await;
+
+    let call = |method: &'static str,
+                path: String,
+                auth: Option<(String, String)>,
+                body: Option<serde_json::Value>| {
+        let app = crate::api::router(state.clone());
+        async move {
+            let mut builder = Request::builder().method(method).uri(path);
+            if let Some((kind, value)) = auth {
+                if kind == "key" {
+                    builder = builder.header("authorization", format!("Bearer {value}"));
+                } else {
+                    let csrf = crate::session::cookie_value(&value, crate::session::CSRF_COOKIE)
+                        .unwrap_or_default();
+                    builder = builder.header("cookie", value).header("x-csrf-token", csrf);
+                }
+            }
+            let request = match body {
+                Some(body) => builder
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string())),
+                None => builder.body(Body::empty()),
+            }
+            .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let json: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, headers, json)
+        }
+    };
+    let sign_in = |who: String, password: String| {
+        let call = &call;
+        async move {
+            let (status, headers, body) = call(
+                "POST",
+                "/api/session".into(),
+                None,
+                Some(serde_json::json!({ "address": who, "password": password })),
+            )
+            .await;
+            let cookies = headers
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .map(|value| value.split(';').next().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+                .join("; ");
+            (status, ("session".to_string(), cookies), body)
+        }
+    };
+    let key = Some(("key".to_string(), master_key));
+
+    // A mailbox's owner exists from the start with no grant: no admin area.
+    let (status, mailbox_auth, body) = sign_in(address.clone(), "mailbox-secret".into()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "mailbox");
+    assert_eq!(
+        call(
+            "GET",
+            "/api/admin/session".into(),
+            Some(mailbox_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // The master key makes a user with no mailbox and grants it a small role.
+    let login = format!("ops-{tag}");
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/users".into(),
+        key.clone(),
+        Some(serde_json::json!({ "login": login, "password": "a-long-password" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/roles".into(),
+        key.clone(),
+        Some(serde_json::json!({ "name": format!("audit-{tag}"), "permissions": ["audit.read"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let role = body["data"]["id"].as_str().unwrap().to_string();
+
+    // Before any grant it signs in but has no admin access.
+    let (status, user_auth, body) = sign_in(login.clone(), "a-long-password".into()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "user");
+    assert!(body["data"]["mailbox_id"].is_null());
+    assert_eq!(
+        call(
+            "GET",
+            "/api/admin/session".into(),
+            Some(user_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        sign_in(login.clone(), "wrong-password".into()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/grants".into(),
+        key.clone(),
+        Some(serde_json::json!({ "address": login, "role_id": role, "all_domains": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, _, body) = call(
+        "GET",
+        "/api/admin/session".into(),
+        Some(user_auth.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        call(
+            "GET",
+            "/api/admin/audit".into(),
+            Some(user_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // Only what it was granted: no mailboxes, and never any mail.
+    assert_eq!(
+        call(
+            "GET",
+            "/api/mailboxes".into(),
+            Some(user_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call("GET", "/api/messages".into(), Some(user_auth.clone()), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // A mailbox's owner shares the mailbox password, and a reset applies everywhere.
+    repo::update_mailbox(
+        &db,
+        &address,
+        repo::MailboxUpdate {
+            password: Some("changed-secret".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sign_in(address.clone(), "mailbox-secret".into()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in(address.clone(), "changed-secret".into()).await.0,
+        StatusCode::OK
+    );
+
+    // Clean up.
+    let _ = repo::delete_mailbox(&db, &address).await;
+    let _ = entity::user::Entity::delete_many()
+        .filter(entity::user::Column::Login.eq(login))
+        .exec(&db)
+        .await;
+    let _ = entity::role::Entity::delete_many()
+        .filter(entity::role::Column::Name.like(format!("%-{tag}")))
+        .exec(&db)
+        .await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn domain_limits_cap_mailboxes_and_the_quota_operators_divide() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: MailStore::new(&config.s3).unwrap(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    let tag = Uuid::now_v7().simple().to_string();
+    let domain = format!("lim-{tag}.test");
+    repo::ensure_domain(&db, &domain).await.unwrap();
+    let master = make_key(&db, "lim-master", &all_permissions(), true, &[]).await;
+    // An operator may manage this domain's mailboxes but not set its limits.
+    let operator = make_key(
+        &db,
+        "lim-op",
+        &[
+            "mailboxes.read",
+            "mailboxes.create",
+            "mailboxes.update",
+            "domains.update",
+        ],
+        false,
+        &[&domain],
+    )
+    .await;
+
+    let call = |method: &'static str, path: String, token: String, body: serde_json::Value| {
+        let app = crate::api::router(state.clone());
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
+            )
+        }
+    };
+    let dom = format!("/api/domains/{domain}");
+
+    // The operator cannot set the domain's totals; the master can.
+    let limits = serde_json::json!({ "quota_bytes": 1000, "max_mailboxes": 2 });
+    assert_eq!(
+        call("PATCH", dom.clone(), operator.clone(), limits.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = call("PATCH", dom.clone(), master.clone(), limits).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["quota_bytes"], 1000);
+    assert_eq!(body["data"]["max_mailboxes"], 2);
+
+    let make = |name: &str, quota: i64| serde_json::json!({ "address": format!("{name}@{domain}"), "password": "secret", "quota_bytes": quota });
+    // A domain with a quota needs one on every mailbox, within what is left.
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("a", 0)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, body) = call(
+        "POST",
+        "/api/mailboxes".into(),
+        operator.clone(),
+        make("a", 600),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["data"]["quota_bytes"], 600);
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("b", 500)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("b", 400)
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    // The mailbox cap, and the quota is full.
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            master.clone(),
+            make("c", 1)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    // Resizing within the domain's quota works; past it does not.
+    let a = format!("/api/mailboxes/a@{domain}");
+    assert_eq!(
+        call(
+            "PATCH",
+            a.clone(),
+            operator.clone(),
+            serde_json::json!({ "quota_bytes": 700 })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            a.clone(),
+            operator.clone(),
+            serde_json::json!({ "quota_bytes": 0 })
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            a,
+            operator.clone(),
+            serde_json::json!({ "quota_bytes": 500 })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // The domain cannot shrink below what is already handed out.
+    assert_eq!(
+        call(
+            "PATCH",
+            dom.clone(),
+            master.clone(),
+            serde_json::json!({ "quota_bytes": 800 })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            dom,
+            master,
+            serde_json::json!({ "max_mailboxes": 1 })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    for name in ["a", "b"] {
+        let _ = repo::delete_mailbox(&db, &format!("{name}@{domain}")).await;
+    }
+    let _ = entity::role::Entity::delete_many()
+        .filter(entity::role::Column::Name.like("lim-%"))
+        .exec(&db)
+        .await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn enforces_the_domain_storage_quota() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url)
+        .await
+        .expect("connect");
+    Migrator::up(&db, None).await.expect("migrate");
+    let store = MailStore::new(&config.s3).expect("object store");
+
+    let domain = format!("quota-{}.example", Uuid::now_v7().simple());
+    repo::ensure_domain(&db, &domain).await.unwrap();
+    let address = format!("full@{domain}");
+    let mailbox = repo::create_mailbox(&db, &address, "secret").await.unwrap();
+    // The mailbox itself is unlimited; the domain is capped tiny.
+    repo::set_domain_limits(&db, &domain, Some(400), None)
+        .await
+        .unwrap();
+
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: store.clone(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(smtp::serve(listener, state.clone(), Mode::Inbound));
+
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (read_half, mut write_half) = tokio::io::split(stream);
+    let mut reader = BufReader::new(read_half);
+
+    assert_eq!(read_reply(&mut reader).await, 220);
+    command(&mut write_half, "EHLO client.example.test").await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+
+    // A message larger than the quota is temp-failed and leaves nothing stored.
+    command(&mut write_half, "MAIL FROM:<sender@remote.test>").await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, &format!("RCPT TO:<{address}>")).await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, "DATA").await;
+    assert_eq!(read_reply(&mut reader).await, 354);
+    let filler = "x".repeat(600);
+    write_half
+        .write_all(&wire(&[
+            "From: Alice <alice@remote.test>",
+            "To: full",
+            "Subject: Too big",
+            "",
+            filler.as_str(),
+            ".",
+        ]))
+        .await
+        .unwrap();
+    write_half.flush().await.unwrap();
+    assert_eq!(read_reply(&mut reader).await, 451);
+    assert_eq!(repo::mailbox_usage_bytes(&db, mailbox.id).await.unwrap(), 0);
+
+    // A message that fits is accepted and adds to the usage.
+    command(&mut write_half, "MAIL FROM:<sender@remote.test>").await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, &format!("RCPT TO:<{address}>")).await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, "DATA").await;
+    assert_eq!(read_reply(&mut reader).await, 354);
+    write_half
+        .write_all(&wire(&[
+            "From: Alice <alice@remote.test>",
+            "To: full",
+            "Subject: Fits",
+            "",
+            "hi",
+            ".",
+        ]))
+        .await
+        .unwrap();
+    write_half.flush().await.unwrap();
+    assert_eq!(read_reply(&mut reader).await, 250);
+    assert!(repo::mailbox_usage_bytes(&db, mailbox.id).await.unwrap() > 0);
+
+    command(&mut write_half, "QUIT").await;
+    assert_eq!(read_reply(&mut reader).await, 221);
+
+    // Clean up the fixtures.
+    let stored = message::Entity::find()
+        .filter(message::Column::MailboxId.eq(mailbox.id))
+        .all(&db)
+        .await
+        .unwrap();
+    for message in &stored {
+        let _ = store.delete(&message.storage_key).await;
+        let _ = repo::delete_message(&db, message.id).await;
+    }
+    let _ = repo::delete_mailbox(&db, &address).await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
         .exec(&db)
         .await;
 }
