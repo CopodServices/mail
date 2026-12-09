@@ -149,14 +149,21 @@ fn add_helo_tags(input: &SpamInput<'_>, tags: &mut Tags) {
     }
 }
 
-/// A message with no Received header was injected locally; a hop that names an
-/// IP other than the peer is forged.
+/// A message with no Received header was injected locally. The top Received line
+/// is stamped by the sender's last hop and names the hop *before* it, so its IP
+/// legitimately differs from the connecting peer on any multi-hop route; only a
+/// line that claims delivery to this host (`by <our hostname>`) while naming no
+/// IP of the peer is forged.
 fn add_received_tags(input: &SpamInput<'_>, elements: &Elements, tags: &mut Tags) {
     let received = received_headers(&elements.header_block);
     let Some(top) = received.first() else {
         tag(tags, "NO_RECEIVED");
         return;
     };
+    let hostname = input.hostname.trim().to_ascii_lowercase();
+    if hostname.is_empty() || !claims_delivery_to(top, &hostname) {
+        return;
+    }
     let peer = input.peer_ip.to_string();
     let mut named = false;
     for found in ipv4_regex().find_iter(top) {
@@ -168,6 +175,14 @@ fn add_received_tags(input: &SpamInput<'_>, elements: &Elements, tags: &mut Tags
     if named {
         tag(tags, "RECEIVED_MISMATCH");
     }
+}
+
+/// Whether a Received line has a `by <hostname>` clause naming this host.
+fn claims_delivery_to(header: &str, hostname: &str) -> bool {
+    let lower = header.to_ascii_lowercase();
+    lower
+        .match_indices(" by ")
+        .any(|(at, _)| lower[at + 4..].trim_start().starts_with(hostname))
 }
 
 /// The Received headers, in order, with folded continuations joined.
@@ -478,6 +493,28 @@ mod tests {
         let mut tags = Tags::new();
         add_received_tags(&input, &elements, &mut tags);
         assert!(tags.contains_key("RECEIVED_MISMATCH"), "tags: {tags:?}");
+    }
+
+    #[test]
+    fn a_normal_multi_hop_received_is_not_a_mismatch() {
+        let raw: &[u8] = b"Received: from relay.example.org ([10.1.2.3]) by smtp.example.org with ESMTP\r\nFrom: a@b.test\r\nSubject: hi\r\nMessage-ID: <x@y>\r\nDate: today\r\n\r\nbody";
+        let message = MessageParser::default().parse(raw).unwrap();
+        let elements = build_elements(&message, raw);
+        let auth = crate::policy::AuthOutcome::skipped();
+        let recipients = vec!["me@example.com".to_string()];
+        let input = SpamInput {
+            raw,
+            message: &message,
+            peer_ip: "203.0.113.5".parse().unwrap(),
+            helo: "mail.example.com",
+            mail_from: "a@b.test",
+            hostname: "mx.example.com",
+            recipients: &recipients,
+            auth: &auth,
+        };
+        let mut tags = Tags::new();
+        add_received_tags(&input, &elements, &mut tags);
+        assert!(!tags.contains_key("RECEIVED_MISMATCH"), "tags: {tags:?}");
     }
 
     #[test]
