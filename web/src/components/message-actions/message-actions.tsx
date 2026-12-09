@@ -22,6 +22,7 @@ import { useHotkeys, useShortcuts } from "@/components/shortcuts";
 import { useIsMobile } from "@/components/sidebar-mobile-utils";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useDismiss } from "@/hooks/use-dismiss";
 import type { BulkMessageAction } from "@/lib/api/types";
 import {
 	getPermanentDeleteConfirmText,
@@ -58,6 +59,12 @@ export function MessageActions(props: MessageActionsProps) {
 	>(null);
 	const [error, setError] = createSignal<string | null>(null);
 	const [moreOpen, setMoreOpen] = createSignal(false);
+	let moreMenu: HTMLDivElement | undefined;
+	useDismiss(
+		moreOpen,
+		() => setMoreOpen(false),
+		() => moreMenu,
+	);
 	const [sourceOpen, setSourceOpen] = createSignal(false);
 	const [snoozeOpen, setSnoozeOpen] = createSignal(false);
 
@@ -420,7 +427,7 @@ export function MessageActions(props: MessageActionsProps) {
 					</Button>
 				</Tooltip>
 			</Show>
-			<div class="relative">
+			<div class="relative" ref={moreMenu}>
 				<Tooltip label={t("common.moreActions")}>
 					<Button
 						type="button"

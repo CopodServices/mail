@@ -19,6 +19,14 @@ import {
 const REFRESH_DEBOUNCE_MS = 150;
 
 /**
+ * The cursors of the pages visited in each list, by list key. Opening a message
+ * swaps the full-width list for the split view's list column, which mounts a
+ * fresh hook; without this the new one would start on the first page again.
+ * Kept in memory for the session, so a reload starts over.
+ */
+const visitedPages = new Map<string, Array<string | null>>();
+
+/**
  * One folder's messages, paged with the API's keyset cursor. The hook keeps the
  * cursors of the pages already visited, so Previous walks back through what was
  * read and Next follows the cursor the last page returned.
@@ -37,10 +45,6 @@ export function useMessages(
 	const [isLoading, setIsLoading] = createSignal(true);
 	const [total, setTotal] = createSignal(0);
 	const [limit, setLimit] = createSignal(untrack(filters)?.limit ?? 25);
-	// The cursor each visited page was opened with; the first page has none.
-	const [cursors, setCursors] = createSignal<Array<string | null>>([null]);
-	const [nextCursor, setNextCursor] = createSignal<string | null>(null);
-
 	// Anything but the cursor identifies the list: a change to it starts over.
 	const listKey = createMemo(() =>
 		getMessageQueryParams(
@@ -50,15 +54,25 @@ export function useMessages(
 			folderId(),
 		).toString(),
 	);
+	// The cursor each visited page was opened with; the first page has none. A
+	// list already visited this session reopens on the page it was left on.
+	const [cursors, setCursors] = createSignal<Array<string | null>>(
+		visitedPages.get(untrack(listKey)) ?? [null],
+	);
+	const [nextCursor, setNextCursor] = createSignal<string | null>(null);
 	const cursor = () => cursors()[cursors().length - 1] ?? null;
+	function showPages(pages: Array<string | null>) {
+		visitedPages.set(untrack(listKey), pages);
+		setCursors(pages);
+	}
 
 	// A computation, not an effect: it must reset the cursors before the load
 	// below reads them, or the new list would be fetched with the old cursor.
 	createComputed(
 		on(
 			listKey,
-			() => {
-				setCursors([null]);
+			(key) => {
+				setCursors(visitedPages.get(key) ?? [null]);
 				setNextCursor(null);
 			},
 			{ defer: true },
@@ -146,12 +160,11 @@ export function useMessages(
 		},
 		nextPage: () => {
 			const next = nextCursor();
-			if (next) setCursors((current) => [...current, next]);
+			if (next) showPages([...untrack(cursors), next]);
 		},
 		previousPage: () => {
-			setCursors((current) =>
-				current.length > 1 ? current.slice(0, -1) : current,
-			);
+			const current = untrack(cursors);
+			if (current.length > 1) showPages(current.slice(0, -1));
 		},
 		updateMessages: setMessages,
 	};
