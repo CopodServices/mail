@@ -1,5 +1,5 @@
-import type * as React from "react";
+import type { JSX } from "solid-js";
 
-export type SelectProps = React.ComponentProps<"select"> & {
-	containerClassName?: string;
+export type SelectProps = JSX.SelectHTMLAttributes<HTMLSelectElement> & {
+	containerClass?: string;
 };

@@ -1,7 +1,6 @@
-"use client";
-
-import { HardDrive, Keyboard, LogOut } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "@solidjs/router";
+import { HardDrive, Keyboard, LogOut } from "lucide-solid";
+import { Show } from "solid-js";
 import { useMailboxStorage } from "@/hooks/use-mailbox-storage";
 import { signOut } from "@/lib/api/session";
 import { LOGIN_PATH } from "@/lib/api/session-utils";
@@ -16,103 +15,120 @@ import { Tooltip } from "./ui/tooltip";
 /** Sidebar footer: the mailbox storage meter, quick keys and the account menu. */
 export function SidebarFooter() {
 	const { t } = useLanguage();
-	const router = useRouter();
-	const { minimal } = useSidebar();
-	const { selectedMailbox, isLoading } = useSelectedMailbox();
-	const storage = useMailboxStorage(selectedMailbox?.id, !isLoading);
-	const { openHelpModal, shortcutsEnabled, shortcutsPreferenceLoading } =
-		useShortcuts();
+	const navigate = useNavigate();
+	const sidebar = useSidebar();
+	const mailbox = useSelectedMailbox();
+	const storage = useMailboxStorage(
+		() => mailbox.selectedMailbox?.id,
+		() => !mailbox.isLoading,
+	);
+	const shortcuts = useShortcuts();
 
-	const label = storage
-		? storageLabel(
-				storage.usedBytes,
-				storage.quotaBytes,
-				t("storage.unlimited"),
-			)
-		: null;
-	const percent = storage
-		? storagePercent(storage.usedBytes, storage.quotaBytes)
-		: null;
+	const label = () => {
+		const current = storage();
+		return current
+			? storageLabel(
+					current.usedBytes,
+					current.quotaBytes,
+					t("storage.unlimited"),
+				)
+			: null;
+	};
+	const percent = () => {
+		const current = storage();
+		return current
+			? storagePercent(current.usedBytes, current.quotaBytes)
+			: null;
+	};
 
 	// The icon rail has no room for the meter; keep the tooltip instead.
-	if (minimal) {
-		return label ? (
-			<Tooltip
-				label={`${t("storage.title")}: ${label}`}
-				placement="right"
-				className="w-full justify-center"
-			>
-				<span className="flex h-8 w-8 items-center justify-center rounded-full text-neutral-500">
-					<HardDrive className="h-4 w-4 text-neutral-400" />
-				</span>
-			</Tooltip>
-		) : null;
-	}
-
 	return (
-		<div className="px-3 pt-3 flex flex-col gap-2">
-			{label ? (
-				<div className="rounded-lg bg-neutral-100 px-2.5 py-2">
-					<div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
-						<span className="flex items-center gap-1.5">
-							<HardDrive className="h-3.5 w-3.5 text-neutral-400" />
-							{t("storage.title")}
+		<Show
+			when={!sidebar.minimal}
+			fallback={
+				<Show when={label()}>
+					<Tooltip
+						label={`${t("storage.title")}: ${label()}`}
+						placement="right"
+						class="w-full justify-center"
+					>
+						<span class="flex h-8 w-8 items-center justify-center rounded-full text-neutral-500">
+							<HardDrive class="h-4 w-4 text-neutral-400" />
 						</span>
-						<span
-							className="truncate font-medium text-neutral-700 tabular-nums"
-							title={label}
-						>
-							{label}
-						</span>
-					</div>
-					{percent !== null ? (
-						<div
-							role="progressbar"
-							aria-valuemin={0}
-							aria-valuemax={100}
-							aria-valuenow={percent}
-							aria-label={`${t("storage.title")}: ${label}`}
-							className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200"
-						>
-							<div
-								className={cn(
-									"h-full rounded-full transition-[width] duration-200",
-									percent >= 90 ? "bg-red-500" : "bg-blue-500",
-								)}
-								style={{ width: `${percent}%` }}
-							/>
+					</Tooltip>
+				</Show>
+			}
+		>
+			<div class="px-3 pt-3 flex flex-col gap-2">
+				<Show when={label()}>
+					<div class="rounded-lg bg-neutral-100 px-2.5 py-2">
+						<div class="flex items-center justify-between gap-2 text-xs text-neutral-500">
+							<span class="flex items-center gap-1.5">
+								<HardDrive class="h-3.5 w-3.5 text-neutral-400" />
+								{t("storage.title")}
+							</span>
+							<span
+								class="truncate font-medium text-neutral-700 tabular-nums"
+								title={label()!}
+							>
+								{label()}
+							</span>
 						</div>
-					) : null}
-				</div>
-			) : null}
+						<Show when={percent() !== null}>
+							<div
+								role="progressbar"
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={percent()!}
+								aria-label={`${t("storage.title")}: ${label()}`}
+								class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200"
+							>
+								<div
+									class={cn(
+										"h-full rounded-full transition-[width] duration-200",
+										percent()! >= 90 ? "bg-red-500" : "bg-blue-500",
+									)}
+									style={{ width: `${percent()}%` }}
+								/>
+							</div>
+						</Show>
+					</div>
+				</Show>
 
-			{shortcutsEnabled && !shortcutsPreferenceLoading && (
+				<Show
+					when={
+						shortcuts.shortcutsEnabled && !shortcuts.shortcutsPreferenceLoading
+					}
+				>
+					<button
+						type="button"
+						onClick={() => shortcuts.openHelpModal()}
+						class="flex items-center justify-between w-full px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 rounded-lg transition-colors"
+					>
+						<span class="flex items-center gap-1.5">
+							<Keyboard class="w-3.5 h-3.5 text-neutral-400" />
+							{t("navigation.shortcuts")}
+						</span>
+						<kbd class="px-1.5 py-0.5 font-mono text-[10px] bg-white border border-neutral-200 rounded text-neutral-500 shadow-2xs">
+							?
+						</kbd>
+					</button>
+				</Show>
 				<button
 					type="button"
-					onClick={openHelpModal}
-					className="flex items-center justify-between w-full px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 rounded-lg transition-colors"
+					onClick={() => {
+						void signOut().finally(() =>
+							navigate(LOGIN_PATH, { replace: true }),
+						);
+					}}
+					class="flex items-center gap-1.5 w-full px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 rounded-lg transition-colors"
 				>
-					<span className="flex items-center gap-1.5">
-						<Keyboard className="w-3.5 h-3.5 text-neutral-400" />
-						{t("navigation.shortcuts")}
-					</span>
-					<kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-white border border-neutral-200 rounded text-neutral-500 shadow-2xs">
-						?
-					</kbd>
+					<LogOut class="w-3.5 h-3.5 text-neutral-400" />
+					{t("session.signOut")}
 				</button>
-			)}
-			<button
-				type="button"
-				onClick={() => {
-					void signOut().finally(() => router.replace(LOGIN_PATH));
-				}}
-				className="flex items-center gap-1.5 w-full px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 rounded-lg transition-colors"
-			>
-				<LogOut className="w-3.5 h-3.5 text-neutral-400" />
-				{t("session.signOut")}
-			</button>
-			<PoweredBy />
-		</div>
+				<PoweredBy />
+			</div>
+		</Show>
 	);
 }
 
@@ -122,17 +138,16 @@ export function SidebarFooter() {
  * than in the product surface. The link keeps the AGPL-3.0 section 13
  * network-source obligation satisfied.
  */
-function PoweredBy({ className = "px-1" }: { className?: string }) {
+function PoweredBy(props: { class?: string }) {
 	const sourceUrl =
-		process.env.NEXT_PUBLIC_SOURCE_URL ??
-		"https://github.com/copodservices/mail";
+		import.meta.env.VITE_SOURCE_URL ?? "https://github.com/copodservices/mail";
 	return (
-		<p className={className + " text-[11px] text-neutral-400"}>
+		<p class={`${props.class ?? "px-1"} text-[11px] text-neutral-400`}>
 			<a
 				href={sourceUrl}
 				target="_blank"
 				rel="noreferrer"
-				className="hover:underline text-neutral-500"
+				class="hover:underline text-neutral-500"
 				title="Source code for this mail client (AGPL-3.0)"
 			>
 				Source

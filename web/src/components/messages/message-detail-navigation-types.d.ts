@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import type { JSX } from "solid-js";
 import type { MessageFolderConfig } from "./types";
 
 export type MessageDetailNavigationProviderProps = {
-	children: ReactNode;
+	children: JSX.Element;
 	config: MessageFolderConfig;
 };
 

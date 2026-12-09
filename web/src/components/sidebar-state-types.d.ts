@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import type { JSX } from "solid-js";
 
+/** Read the fields where they are used (in JSX or an effect); they are getters. */
 export type SidebarState = {
 	minimal: boolean;
 	width: number;
@@ -12,7 +13,7 @@ export type SidebarState = {
 };
 
 export type SidebarProviderProps = {
-	children: ReactNode;
+	children: JSX.Element;
 	expandedWidth?: number;
 	mobileOverlay?: boolean;
 };
@@ -23,8 +24,8 @@ export type SidebarHeaderProps = {
 };
 
 export type SidebarScaffoldProps = {
-	header: import("react").ReactNode;
-	footer?: import("react").ReactNode;
-	children: import("react").ReactNode;
-	className?: string;
+	header: JSX.Element;
+	footer?: JSX.Element;
+	children: JSX.Element;
+	class?: string;
 };

@@ -1,13 +1,11 @@
-"use client";
-
-import type { ReactNode } from "react";
 import {
 	createContext,
-	useCallback,
+	createSignal,
+	onCleanup,
+	onMount,
+	type ParentProps,
 	useContext,
-	useEffect,
-	useState,
-} from "react";
+} from "solid-js";
 import {
 	fetchMailboxOptions,
 	SELECTED_MAILBOX_STORAGE_KEY,
@@ -32,14 +30,15 @@ export type MailboxOption = {
 	senderAddresses?: string[];
 };
 
+/** The fields are getters: read them where they are used so they stay reactive. */
 type MailboxContextValue = {
-	selectedMailbox: MailboxOption | null;
+	readonly selectedMailbox: MailboxOption | null;
 	setSelectedMailbox: (mb: MailboxOption | null) => void;
-	mailboxes: MailboxOption[];
-	isLoading: boolean;
+	readonly mailboxes: MailboxOption[];
+	readonly isLoading: boolean;
 };
 
-const MailboxContext = createContext<MailboxContextValue | null>(null);
+const MailboxContext = createContext<MailboxContextValue>();
 
 export function useSelectedMailbox() {
 	const ctx = useContext(MailboxContext);
@@ -48,14 +47,17 @@ export function useSelectedMailbox() {
 	return ctx;
 }
 
-export function MailboxProvider({ children }: { children: ReactNode }) {
-	const [mailboxes, setMailboxes] = useState<MailboxOption[]>([]);
+export function MailboxProvider(props: ParentProps) {
+	const [mailboxes, setMailboxes] = createSignal<MailboxOption[]>([]);
 	const [selectedMailbox, setSelectedMailboxState] =
-		useState<MailboxOption | null>(null);
-	const [isLoading, setIsLoading] = useState(true);
+		createSignal<MailboxOption | null>(null);
+	const [isLoading, setIsLoading] = createSignal(true);
 
-	useEffect(() => {
+	onMount(() => {
 		let cancelled = false;
+		onCleanup(() => {
+			cancelled = true;
+		});
 
 		fetchMailboxOptions()
 			.then((items) => {
@@ -81,13 +83,9 @@ export function MailboxProvider({ children }: { children: ReactNode }) {
 			.finally(() => {
 				if (!cancelled) setIsLoading(false);
 			});
+	});
 
-		return () => {
-			cancelled = true;
-		};
-	}, []);
-
-	const setSelectedMailbox = useCallback((mb: MailboxOption | null) => {
+	function setSelectedMailbox(mb: MailboxOption | null) {
 		setSelectedMailboxState((current) =>
 			current?.id === mb?.id ? current : mb,
 		);
@@ -99,13 +97,24 @@ export function MailboxProvider({ children }: { children: ReactNode }) {
 		} else {
 			localStorage.removeItem(SELECTED_MAILBOX_STORAGE_KEY);
 		}
-	}, []);
+	}
+
+	const value: MailboxContextValue = {
+		get selectedMailbox() {
+			return selectedMailbox();
+		},
+		setSelectedMailbox,
+		get mailboxes() {
+			return mailboxes();
+		},
+		get isLoading() {
+			return isLoading();
+		},
+	};
 
 	return (
-		<MailboxContext.Provider
-			value={{ selectedMailbox, setSelectedMailbox, mailboxes, isLoading }}
-		>
-			{children}
+		<MailboxContext.Provider value={value}>
+			{props.children}
 		</MailboxContext.Provider>
 	);
 }

@@ -1,5 +1,4 @@
-"use client";
-
+import { For, Show } from "solid-js";
 import { ContactDetailsTrigger } from "@/components/contacts/contact-details";
 import { getEmailAddress } from "@/lib/email/address";
 import {
@@ -8,29 +7,26 @@ import {
 	recipientContactName,
 } from "@/lib/email/recipient-display";
 
-export function RecipientList({
-	entries,
-	mailboxId,
-	style,
-}: {
+export function RecipientList(props: {
 	entries: string[];
 	mailboxId: string | null;
 	style: RecipientAddressStyle;
 }) {
-	if (entries.length === 0) return <>—</>;
 	return (
-		<>
-			{entries.map((entry, index) => (
-				<span key={`${entry}-${index}`} title={getEmailAddress(entry)}>
-					{index > 0 && ", "}
-					<ContactDetailsTrigger
-						mailboxId={mailboxId}
-						address={entry}
-						name={recipientContactName(entry)}
-						label={formatRecipientAddress(entry, style)}
-					/>
-				</span>
-			))}
-		</>
+		<Show when={props.entries.length > 0} fallback={<>—</>}>
+			<For each={props.entries}>
+				{(entry, index) => (
+					<span title={getEmailAddress(entry)}>
+						{index() > 0 && ", "}
+						<ContactDetailsTrigger
+							mailboxId={props.mailboxId}
+							address={entry}
+							name={recipientContactName(entry)}
+							label={formatRecipientAddress(entry, props.style)}
+						/>
+					</span>
+				)}
+			</For>
+		</Show>
 	);
 }

@@ -1,5 +1,3 @@
-"use client";
-
 import {
 	FileCode2,
 	Forward,
@@ -9,8 +7,9 @@ import {
 	Reply,
 	ReplyAll,
 	Star,
-} from "lucide-react";
-import { createElement, useEffect, useState } from "react";
+} from "lucide-solid";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { useCompose } from "@/components/compose/compose-context";
 import { useLanguage } from "@/components/language-provider";
 import type { ReplyMode } from "@/components/message-actions/types";
@@ -30,37 +29,44 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { toggleMessageStar } from "./message-list-row-actions-utils";
 import type { ThreadMessageActionsProps } from "./thread-message-actions-types";
 
-export function ThreadMessageActions({
-	message,
-	mailboxId,
-	ownAddress,
-	ownAddresses = [],
-	starOnly = false,
-}: ThreadMessageActionsProps) {
+export function ThreadMessageActions(props: ThreadMessageActionsProps) {
 	const { t } = useLanguage();
-	const { openDraftComposer } = useCompose();
-	const [starred, setStarred] = useState(message.starred);
-	const [moreOpen, setMoreOpen] = useState(false);
-	const [sourceOpen, setSourceOpen] = useState(false);
-	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const canReplyAll = hasAdditionalRecipients(message, ownAddresses);
-	const moveActions = getMoveMessageActions(message.folder, message.direction);
-	const replyFromAddress =
-		ownAddresses.length > 0
-			? getOwnAddressForMessage(message, ownAddresses)
-			: ownAddress;
+	const compose = useCompose();
+	const [starred, setStarred] = createSignal(props.message.starred);
+	const [moreOpen, setMoreOpen] = createSignal(false);
+	const [sourceOpen, setSourceOpen] = createSignal(false);
+	const [pending, setPending] = createSignal(false);
+	const [error, setError] = createSignal<string | null>(null);
+	const message = () => props.message;
+	const ownAddresses = () => props.ownAddresses ?? [];
+	const canReplyAll = () => hasAdditionalRecipients(message(), ownAddresses());
+	const moveActions = () =>
+		getMoveMessageActions(message().folder, message().direction);
+	const replyFromAddress = () =>
+		ownAddresses().length > 0
+			? getOwnAddressForMessage(message(), ownAddresses())
+			: props.ownAddress;
 
-	useEffect(() => setStarred(message.starred), [message.starred]);
-	useEffect(() => {
-		if (starOnly) setMoreOpen(false);
-	}, [starOnly]);
+	createEffect(
+		on(
+			() => props.message.starred,
+			(value) => setStarred(value),
+		),
+	);
+	createEffect(
+		on(
+			() => props.starOnly ?? false,
+			(starOnly) => {
+				if (starOnly) setMoreOpen(false);
+			},
+		),
+	);
 
 	async function onToggleStar() {
 		setPending(true);
 		setError(null);
 		try {
-			setStarred(await toggleMessageStar(message.id, !starred));
+			setStarred(await toggleMessageStar(message().id, !starred()));
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error
@@ -78,17 +84,17 @@ export function ThreadMessageActions({
 		setError(null);
 		try {
 			const draftId = await createReplyDraft({
-				mailboxId,
-				senderAddress: message.fromAddr,
-				ownAddress: replyFromAddress,
-				subject: message.subject,
-				bodyText: message.textBody,
-				bodyHtml: message.htmlBody,
-				sentAt: message.createdAt,
-				recipients: getReplyRecipients(message, ownAddresses, mode),
-				threading: getReplyThreading(message),
+				mailboxId: props.mailboxId,
+				senderAddress: message().fromAddr,
+				ownAddress: replyFromAddress(),
+				subject: message().subject,
+				bodyText: message().textBody,
+				bodyHtml: message().htmlBody,
+				sentAt: message().createdAt,
+				recipients: getReplyRecipients(message(), ownAddresses(), mode),
+				threading: getReplyThreading(message()),
 			});
-			openDraftComposer(draftId);
+			compose.openDraftComposer(draftId);
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error
@@ -106,13 +112,13 @@ export function ThreadMessageActions({
 		setError(null);
 		try {
 			const draftId = await createForwardDraft({
-				mailboxId,
-				ownAddress: replyFromAddress,
-				message,
-				bodyText: message.textBody,
-				bodyHtml: message.htmlBody,
+				mailboxId: props.mailboxId,
+				ownAddress: replyFromAddress(),
+				message: message(),
+				bodyText: message().textBody,
+				bodyHtml: message().htmlBody,
 			});
-			openDraftComposer(draftId);
+			compose.openDraftComposer(draftId);
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error
@@ -131,7 +137,7 @@ export function ThreadMessageActions({
 		setPending(true);
 		setError(null);
 		try {
-			await runSingleMessageAction(message.id, action);
+			await runSingleMessageAction(message().id, action);
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error
@@ -144,138 +150,134 @@ export function ThreadMessageActions({
 	}
 
 	return (
-		<div className="flex items-center gap-0.5">
-			{error && (
+		<div class="flex items-center gap-0.5">
+			<Show when={error()}>
 				<span
-					className="mr-1 max-w-32 truncate text-xs text-red-600"
-					title={error}
+					class="mr-1 max-w-32 truncate text-xs text-red-600"
+					title={error()!}
 				>
-					{error}
+					{error()}
 				</span>
-			)}
-			<Tooltip label={starred ? t("message.removeStar") : t("message.star")}>
+			</Show>
+			<Tooltip label={starred() ? t("message.removeStar") : t("message.star")}>
 				<Button
 					type="button"
 					variant="ghost"
 					size="sm"
-					className="h-8 w-8 px-0"
-					aria-label={starred ? t("message.removeStar") : t("message.star")}
-					aria-pressed={starred}
-					disabled={pending}
+					class="h-8 w-8 px-0"
+					aria-label={starred() ? t("message.removeStar") : t("message.star")}
+					aria-pressed={starred()}
+					disabled={pending()}
 					onClick={() => void onToggleStar()}
 				>
 					<Star
-						className={
-							starred ? "h-4 w-4 fill-amber-400 text-amber-400" : "h-4 w-4"
+						class={
+							starred() ? "h-4 w-4 fill-amber-400 text-amber-400" : "h-4 w-4"
 						}
 					/>
 				</Button>
 			</Tooltip>
-			{!starOnly && (
-				<>
-					<Tooltip label={t("message.reply")}>
+			<Show when={!props.starOnly}>
+				<Tooltip label={t("message.reply")}>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="h-8 w-8 px-0"
+						aria-label={t("message.reply")}
+						disabled={pending()}
+						onClick={() => void onReply("reply")}
+					>
+						<Reply class="h-4 w-4" />
+					</Button>
+				</Tooltip>
+				<div class="relative">
+					<Tooltip label={t("common.moreActions")}>
 						<Button
 							type="button"
 							variant="ghost"
 							size="sm"
-							className="h-8 w-8 px-0"
-							aria-label={t("message.reply")}
-							disabled={pending}
-							onClick={() => void onReply("reply")}
+							class="h-8 w-8 px-0"
+							aria-label={t("common.moreActions")}
+							aria-expanded={moreOpen()}
+							disabled={pending()}
+							onClick={() => setMoreOpen((open) => !open)}
 						>
-							<Reply className="h-4 w-4" />
+							<MoreVertical class="h-4 w-4" />
 						</Button>
 					</Tooltip>
-					<div className="relative">
-						<Tooltip label={t("common.moreActions")}>
-							<Button
+					<Show when={moreOpen()}>
+						<div class="absolute right-0 z-30 mt-1 w-56 rounded-xl border border-neutral-200 bg-white p-2 text-neutral-700 shadow-lg">
+							<button
 								type="button"
-								variant="ghost"
-								size="sm"
-								className="h-8 w-8 px-0"
-								aria-label={t("common.moreActions")}
-								aria-expanded={moreOpen}
-								disabled={pending}
-								onClick={() => setMoreOpen((open) => !open)}
+								class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
+								onClick={() => void onReply("reply")}
 							>
-								<MoreVertical className="h-4 w-4" />
-							</Button>
-						</Tooltip>
-						{moreOpen && (
-							<div className="absolute right-0 z-30 mt-1 w-56 rounded-xl border border-neutral-200 bg-white p-2 text-neutral-700 shadow-lg">
+								<Reply class="h-4 w-4" /> {t("message.reply")}
+							</button>
+							<Show when={canReplyAll()}>
 								<button
 									type="button"
-									className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
-									onClick={() => void onReply("reply")}
+									class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
+									onClick={() => void onReply("replyAll")}
 								>
-									<Reply className="h-4 w-4" /> {t("message.reply")}
+									<ReplyAll class="h-4 w-4" /> {t("message.replyAll")}
 								</button>
-								{canReplyAll && (
+							</Show>
+							<button
+								type="button"
+								class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
+								onClick={() => void onForward()}
+							>
+								<Forward class="h-4 w-4" /> {t("message.forward")}
+							</button>
+							<button
+								type="button"
+								class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
+								onClick={() => {
+									setMoreOpen(false);
+									setSourceOpen(true);
+								}}
+							>
+								<FileCode2 class="h-4 w-4" /> {t("message.showOriginal")}
+							</button>
+							<hr class="my-1 border-neutral-100" />
+							<button
+								type="button"
+								class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
+								onClick={() =>
+									void onMessageAction(message().read ? "unread" : "read")
+								}
+							>
+								<Show
+									when={message().read}
+									fallback={<MailOpen class="h-4 w-4" />}
+								>
+									<Mail class="h-4 w-4" />
+								</Show>
+								{message().read ? t("common.markUnread") : t("common.markRead")}
+							</button>
+							<For each={moveActions()}>
+								{(item) => (
 									<button
 										type="button"
-										className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
-										onClick={() => void onReply("replyAll")}
-									>
-										<ReplyAll className="h-4 w-4" /> {t("message.replyAll")}
-									</button>
-								)}
-								<button
-									type="button"
-									className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
-									onClick={() => void onForward()}
-								>
-									<Forward className="h-4 w-4" /> {t("message.forward")}
-								</button>
-								<button
-									type="button"
-									className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
-									onClick={() => {
-										setMoreOpen(false);
-										setSourceOpen(true);
-									}}
-								>
-									<FileCode2 className="h-4 w-4" /> {t("message.showOriginal")}
-								</button>
-								<hr className="my-1 border-neutral-100" />
-								<button
-									type="button"
-									className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
-									onClick={() =>
-										void onMessageAction(message.read ? "unread" : "read")
-									}
-								>
-									{message.read ? (
-										<Mail className="h-4 w-4" />
-									) : (
-										<MailOpen className="h-4 w-4" />
-									)}
-									{message.read ? t("common.markUnread") : t("common.markRead")}
-								</button>
-								{moveActions.map((item) => (
-									<button
-										key={item.action}
-										type="button"
-										className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
+										class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"
 										onClick={() => void onMessageAction(item.action)}
 									>
-										{createElement(item.icon, { size: 16 })} {t(item.labelKey)}
+										<Dynamic component={item.icon} size={16} />{" "}
+										{t(item.labelKey)}
 									</button>
-								))}
-								{message.direction === "inbound" && mailboxId && (
-									<>
-										<hr className="my-1 border-neutral-100" />
-									</>
 								)}
-							</div>
-						)}
-					</div>
-					<MessageSourceDialog
-						messageId={message.id}
-						open={sourceOpen}
-						onOpenChange={setSourceOpen}
-					/>
-				</>
-			)}
+							</For>
+						</div>
+					</Show>
+				</div>
+				<MessageSourceDialog
+					messageId={message().id}
+					open={sourceOpen()}
+					onOpenChange={setSourceOpen}
+				/>
+			</Show>
 		</div>
 	);
 }

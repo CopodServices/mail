@@ -49,11 +49,14 @@ export function quotaPercent(used: number, quota: number): number | null {
 	return Math.min(100, Math.round((used / quota) * 100));
 }
 
-export function formatDateTime(value: string | null | undefined): string {
+export function formatDateTime(
+	value: string | null | undefined,
+	locale?: string,
+): string {
 	if (!value) return "—";
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return "—";
-	return date.toLocaleString(undefined, {
+	return date.toLocaleString(locale, {
 		year: "numeric",
 		month: "short",
 		day: "numeric",
@@ -62,27 +65,33 @@ export function formatDateTime(value: string | null | undefined): string {
 	});
 }
 
-/** "3 min ago", "in 2 h"; falls back to the date past a week. */
+/** "3 minutes ago", "in 2 hours" in the given language; the date past a week. */
 export function formatRelative(
 	value: string | null | undefined,
 	now: number = Date.now(),
+	locale?: string,
 ): string {
 	if (!value) return "—";
 	const time = new Date(value).getTime();
 	if (Number.isNaN(time)) return "—";
 	const seconds = Math.round((time - now) / 1000);
 	const abs = Math.abs(seconds);
-	const say = (amount: number, unit: string) =>
-		seconds < 0 ? `${amount} ${unit} ago` : `in ${amount} ${unit}`;
-	if (abs < 45) return seconds < 0 ? "just now" : "in a moment";
-	if (abs < 3600) return say(Math.round(abs / 60), "min");
-	if (abs < 86400) return say(Math.round(abs / 3600), "h");
-	if (abs < 7 * 86400) return say(Math.round(abs / 86400), "d");
-	return formatDateTime(value);
+	const rtf = new Intl.RelativeTimeFormat(locale, {
+		numeric: "auto",
+		style: "short",
+	});
+	if (abs < 45) return rtf.format(0, "second");
+	if (abs < 3600) return rtf.format(Math.round(seconds / 60), "minute");
+	if (abs < 86400) return rtf.format(Math.round(seconds / 3600), "hour");
+	if (abs < 7 * 86400) return rtf.format(Math.round(seconds / 86400), "day");
+	return formatDateTime(value, locale);
 }
 
-export function formatNumber(value: number | null | undefined): string {
-	return typeof value === "number" ? value.toLocaleString() : "—";
+export function formatNumber(
+	value: number | null | undefined,
+	locale?: string,
+): string {
+	return typeof value === "number" ? value.toLocaleString(locale) : "—";
 }
 
 /** A random mailbox password the admin can hand over: 16 unambiguous chars. */

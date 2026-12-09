@@ -12,6 +12,7 @@ import type {
 	SpamEngine,
 	Stats,
 } from "@/lib/api/types";
+import type { Translator } from "@/lib/i18n/utils";
 
 /**
  * The one transport for the admin API. The bundle is served from the same
@@ -24,14 +25,16 @@ export class ApiError extends Error {
 		message: string,
 		readonly status: number,
 		readonly code?: string,
+		/** True when `message` is the server's own sentence, not our fallback. */
+		readonly hasDetail = false,
 	) {
 		super(message);
 		this.name = "ApiError";
 	}
 }
 
-/** The human sentence in an RFC 9457 problem body, or a fallback. */
-export function problemMessage(status: number, body: unknown): string {
+/** The sentence in an RFC 9457 problem body, or null when it has none. */
+export function problemDetail(body: unknown): string | null {
 	if (body && typeof body === "object") {
 		const problem = body as { detail?: unknown; title?: unknown };
 		if (typeof problem.detail === "string" && problem.detail)
@@ -39,8 +42,29 @@ export function problemMessage(status: number, body: unknown): string {
 		if (typeof problem.title === "string" && problem.title)
 			return problem.title;
 	}
+	return null;
+}
+
+/** The server's sentence, or an English fallback (the UI translates its own). */
+export function problemMessage(status: number, body: unknown): string {
+	const detail = problemDetail(body);
+	if (detail) return detail;
 	if (status === 0) return "The admin API is unreachable";
 	return `Request failed (${status})`;
+}
+
+/**
+ * What to show for a failed call: the server's own sentence as is (it is only
+ * available in English), or our translated fallback.
+ */
+export function errorMessage(error: unknown, t: Translator): string {
+	if (error instanceof ApiError) {
+		if (error.hasDetail) return error.message;
+		return error.status === 0
+			? t("error.unreachable")
+			: t("error.requestFailed", { status: error.status });
+	}
+	return error instanceof Error ? error.message : String(error);
 }
 
 /** `/api/a/b` with every segment encoded, so an address stays one segment. */
@@ -107,6 +131,7 @@ export async function request<T>(
 			problemMessage(response.status, parsed),
 			response.status,
 			code,
+			problemDetail(parsed) !== null,
 		);
 	}
 	return parsed as T;

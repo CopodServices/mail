@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { collapseQuotedEmailHtml } from "@/components/messages/message-detail/quote-collapse-utils";
 import { prepareEmailHtml } from "@/lib/email/html";
@@ -14,26 +12,28 @@ const BASE_STYLE = `
 .email-quote-content { display:flow-root; }
 `;
 
-export function EmailHtmlRenderer({
-	html,
-	className,
-	preserveLeadingQuote = false,
-}: {
+export function EmailHtmlRenderer(props: {
 	html: string;
-	className?: string;
+	class?: string;
 	preserveLeadingQuote?: boolean;
 }) {
 	const { t } = useLanguage();
-	const host = useRef<HTMLDivElement>(null);
-	const [allowedSource, setAllowedSource] = useState<string | null>(null);
-	const [hasRemote, setHasRemote] = useState(false);
-	const allowRemote = allowedSource === html;
-	useEffect(() => {
-		if (!host.current) return;
-		host.current.dir = document.documentElement.dir || "ltr";
-		const root =
-			host.current.shadowRoot ?? host.current.attachShadow({ mode: "open" });
-		const prepared = prepareEmailHtml(html, { reader: true, allowRemote });
+	let host: HTMLDivElement | undefined;
+	const [allowedSource, setAllowedSource] = createSignal<string | null>(null);
+	const [hasRemote, setHasRemote] = createSignal(false);
+	const allowRemote = () => allowedSource() === props.html;
+
+	createEffect(() => {
+		const html = props.html;
+		const remote = allowRemote();
+		const preserveLeadingQuote = props.preserveLeadingQuote ?? false;
+		if (!host) return;
+		host.dir = document.documentElement.dir || "ltr";
+		const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+		const prepared = prepareEmailHtml(html, {
+			reader: true,
+			allowRemote: remote,
+		});
 		setHasRemote(prepared.hasRemote);
 		const base = document.createElement("style");
 		base.textContent = `${BASE_STYLE}\n${prepared.rootTag} { display:block; font:14px/1.5 Arial,sans-serif; color:#202124; background:#fff; color-scheme:light; }\n${prepared.bodyTag} { display:block; }`;
@@ -43,8 +43,7 @@ export function EmailHtmlRenderer({
 		root.replaceChildren(base, content.content);
 		const mailBody = root.querySelector(prepared.bodyTag);
 		// An LTR scroller cannot reach left-side overflow from an RTL email.
-		if (mailBody)
-			host.current.dir = window.getComputedStyle(mailBody).direction;
+		if (mailBody) host.dir = window.getComputedStyle(mailBody).direction;
 		// Document fragment navigation does not automatically find IDs inside a shadow tree.
 		const navigate = (event: Event) => {
 			const target = event.target as Element | null;
@@ -65,23 +64,26 @@ export function EmailHtmlRenderer({
 			}
 		};
 		root.addEventListener("click", navigate);
-		return () => root.removeEventListener("click", navigate);
-	}, [html, allowRemote, preserveLeadingQuote]);
+		onCleanup(() => root.removeEventListener("click", navigate));
+	});
+
 	return (
-		<div className={`min-w-0 max-w-full ${className ?? ""}`}>
-			{hasRemote && (
-				<div className="mb-2 flex justify-end">
+		<div class={`min-w-0 max-w-full ${props.class ?? ""}`}>
+			<Show when={hasRemote()}>
+				<div class="mb-2 flex justify-end">
 					<button
 						type="button"
-						aria-pressed={allowRemote}
-						className="rounded px-2 py-1 text-xs text-blue-600 hover:bg-blue-50"
-						onClick={() => setAllowedSource(allowRemote ? null : html)}
+						aria-pressed={allowRemote()}
+						class="rounded px-2 py-1 text-xs text-blue-600 hover:bg-blue-50"
+						onClick={() => setAllowedSource(allowRemote() ? null : props.html)}
 					>
-						{allowRemote ? t("message.blockRemote") : t("message.allowRemote")}
+						{allowRemote()
+							? t("message.blockRemote")
+							: t("message.allowRemote")}
 					</button>
 				</div>
-			)}
-			<div className="max-w-full overflow-x-auto" ref={host} />
+			</Show>
+			<div class="max-w-full overflow-x-auto" ref={host} />
 		</div>
 	);
 }

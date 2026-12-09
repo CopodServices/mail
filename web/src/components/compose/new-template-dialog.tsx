@@ -1,6 +1,4 @@
-"use client";
-
-import { useState } from "react";
+import { createSignal, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,17 +14,12 @@ import { apiFetch } from "@/lib/api/client";
 import { textToHtml } from "./rich-text-utils";
 import type { NewTemplateDialogProps } from "./template-types";
 
-export function NewTemplateDialog({
-	open,
-	onOpenChange,
-	mailboxId,
-	from,
-}: NewTemplateDialogProps) {
+export function NewTemplateDialog(props: NewTemplateDialogProps) {
 	const { t } = useLanguage();
-	const [title, setTitle] = useState("");
-	const [content, setContent] = useState("");
-	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState("");
+	const [title, setTitle] = createSignal("");
+	const [content, setContent] = createSignal("");
+	const [saving, setSaving] = createSignal(false);
+	const [error, setError] = createSignal("");
 
 	async function save() {
 		setSaving(true);
@@ -36,11 +29,11 @@ export function NewTemplateDialog({
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					mailbox_id: mailboxId ?? null,
-					from,
-					title,
-					text: content,
-					html: textToHtml(content),
+					mailbox_id: props.mailboxId ?? null,
+					from: props.from,
+					title: title(),
+					text: content(),
+					html: textToHtml(content()),
 				}),
 			});
 			if (!response.ok) {
@@ -53,7 +46,7 @@ export function NewTemplateDialog({
 				);
 				return;
 			}
-			onOpenChange(false);
+			props.onOpenChange(false);
 			setTitle("");
 			setContent("");
 		} catch {
@@ -64,44 +57,46 @@ export function NewTemplateDialog({
 	}
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-h-[calc(100vh-4rem)] overflow-y-auto">
+		<Dialog open={props.open} onOpenChange={props.onOpenChange}>
+			<DialogContent class="max-h-[calc(100vh-4rem)] overflow-y-auto">
 				<DialogHeader>
 					<DialogTitle>{t("template.new")}</DialogTitle>
 				</DialogHeader>
 				<form
-					className="space-y-4"
+					class="space-y-4"
 					onSubmit={(event) => {
 						event.preventDefault();
 						void save();
 					}}
 				>
-					<div className="space-y-1.5">
-						<Label htmlFor="template-title">{t("template.title")}</Label>
+					<div class="space-y-1.5">
+						<Label for="template-title">{t("template.title")}</Label>
 						<Input
 							id="template-title"
-							value={title}
-							onChange={(event) => setTitle(event.target.value)}
+							value={title()}
+							onInput={(event) => setTitle(event.currentTarget.value)}
 							maxLength={200}
 							required
 						/>
 					</div>
-					<div className="space-y-1.5">
-						<Label htmlFor="template-content">{t("template.content")}</Label>
+					<div class="space-y-1.5">
+						<Label for="template-content">{t("template.content")}</Label>
 						<Textarea
 							id="template-content"
-							value={content}
-							onChange={(event) => setContent(event.target.value)}
+							value={content()}
+							onInput={(event) => setContent(event.currentTarget.value)}
 							rows={8}
 							required
 						/>
 					</div>
-					{error && <p className="text-sm text-red-600">{error}</p>}
+					<Show when={error()}>
+						<p class="text-sm text-red-600">{error()}</p>
+					</Show>
 					<Button
 						type="submit"
-						disabled={saving || !title.trim() || !content.trim()}
+						disabled={saving() || !title().trim() || !content().trim()}
 					>
-						{saving ? t("template.saving") : t("template.save")}
+						{saving() ? t("template.saving") : t("template.save")}
 					</Button>
 				</form>
 			</DialogContent>

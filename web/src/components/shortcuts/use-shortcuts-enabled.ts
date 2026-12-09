@@ -1,6 +1,4 @@
-"use client";
-
-import { useCallback, useEffect, useState } from "react";
+import { createSignal, onCleanup, onMount } from "solid-js";
 import {
 	loadShortcutsEnabled,
 	updateShortcutsEnabled,
@@ -8,12 +6,15 @@ import {
 
 /** Loads and updates the signed-in account's keyboard shortcut preference. */
 export function useShortcutsEnabled() {
-	const [enabled, setEnabledState] = useState(false);
-	const [isLoading, setIsLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	const [enabled, setEnabledState] = createSignal(false);
+	const [isLoading, setIsLoading] = createSignal(true);
+	const [error, setError] = createSignal<string | null>(null);
 
-	useEffect(() => {
+	onMount(() => {
 		let cancelled = false;
+		onCleanup(() => {
+			cancelled = true;
+		});
 		loadShortcutsEnabled()
 			.then((storedEnabled) => {
 				if (!cancelled) setEnabledState(storedEnabled);
@@ -30,30 +31,24 @@ export function useShortcutsEnabled() {
 			.finally(() => {
 				if (!cancelled) setIsLoading(false);
 			});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
+	});
 
-	const setEnabled = useCallback(
-		async (next: boolean) => {
-			const previous = enabled;
-			setEnabledState(next);
-			setError(null);
-			try {
-				setEnabledState(await updateShortcutsEnabled(next));
-			} catch (updateError) {
-				setEnabledState(previous);
-				const message =
-					updateError instanceof Error
-						? updateError.message
-						: "Failed to update shortcut settings";
-				setError(message);
-				throw new Error(message);
-			}
-		},
-		[enabled],
-	);
+	async function setEnabled(next: boolean) {
+		const previous = enabled();
+		setEnabledState(next);
+		setError(null);
+		try {
+			setEnabledState(await updateShortcutsEnabled(next));
+		} catch (updateError) {
+			setEnabledState(previous);
+			const message =
+				updateError instanceof Error
+					? updateError.message
+					: "Failed to update shortcut settings";
+			setError(message);
+			throw new Error(message);
+		}
+	}
 
 	return { enabled, error, isLoading, setEnabled };
 }

@@ -1,6 +1,4 @@
-"use client";
-
-import { useCallback, useEffect, useState } from "react";
+import { createSignal, onCleanup, onMount } from "solid-js";
 import {
 	loadShowFullRecipientAddresses,
 	updateShowFullRecipientAddresses,
@@ -8,12 +6,15 @@ import {
 
 /** The signed-in user's choice for To, Cc, and Bcc. Default is the mailbox only. */
 export function useShowFullRecipientAddresses() {
-	const [enabled, setEnabledState] = useState(false);
-	const [isLoading, setIsLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	const [enabled, setEnabledState] = createSignal(false);
+	const [isLoading, setIsLoading] = createSignal(true);
+	const [error, setError] = createSignal<string | null>(null);
 
-	useEffect(() => {
+	onMount(() => {
 		let cancelled = false;
+		onCleanup(() => {
+			cancelled = true;
+		});
 		loadShowFullRecipientAddresses()
 			.then((stored) => {
 				if (!cancelled) setEnabledState(stored);
@@ -29,30 +30,24 @@ export function useShowFullRecipientAddresses() {
 			.finally(() => {
 				if (!cancelled) setIsLoading(false);
 			});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
+	});
 
-	const setEnabled = useCallback(
-		async (next: boolean) => {
-			const previous = enabled;
-			setEnabledState(next);
-			setError(null);
-			try {
-				setEnabledState(await updateShowFullRecipientAddresses(next));
-			} catch (updateError) {
-				setEnabledState(previous);
-				const message =
-					updateError instanceof Error
-						? updateError.message
-						: "Failed to update recipient address settings";
-				setError(message);
-				throw new Error(message);
-			}
-		},
-		[enabled],
-	);
+	async function setEnabled(next: boolean) {
+		const previous = enabled();
+		setEnabledState(next);
+		setError(null);
+		try {
+			setEnabledState(await updateShowFullRecipientAddresses(next));
+		} catch (updateError) {
+			setEnabledState(previous);
+			const message =
+				updateError instanceof Error
+					? updateError.message
+					: "Failed to update recipient address settings";
+			setError(message);
+			throw new Error(message);
+		}
+	}
 
 	return { enabled, error, isLoading, setEnabled };
 }

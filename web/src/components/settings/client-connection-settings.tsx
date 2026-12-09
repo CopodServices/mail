@@ -1,20 +1,18 @@
-"use client";
-
-import { Check, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Copy } from "lucide-solid";
+import { createSignal, onMount, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { fetchClientConnection } from "@/lib/api/endpoints";
 import type { ClientConnection } from "@/lib/api/types";
 import type { Translator } from "@/lib/i18n/utils";
 
 /** One copyable row of the connection table. */
-function ConnectionField({ label, value }: { label: string; value: string }) {
+function ConnectionField(props: { label: string; value: string }) {
 	const { t } = useLanguage();
-	const [copied, setCopied] = useState(false);
+	const [copied, setCopied] = createSignal(false);
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(value);
+			await navigator.clipboard.writeText(props.value);
 			setCopied(true);
 			window.setTimeout(() => setCopied(false), 1500);
 		} catch {
@@ -23,24 +21,22 @@ function ConnectionField({ label, value }: { label: string; value: string }) {
 	}
 
 	return (
-		<div className="flex items-center justify-between gap-3 py-3">
-			<dt className="text-sm text-neutral-500">{label}</dt>
-			<dd className="flex min-w-0 items-center gap-2">
-				<span className="truncate font-mono text-sm text-neutral-900">
-					{value}
+		<div class="flex items-center justify-between gap-3 py-3">
+			<dt class="text-sm text-neutral-500">{props.label}</dt>
+			<dd class="flex min-w-0 items-center gap-2">
+				<span class="truncate font-mono text-sm text-neutral-900">
+					{props.value}
 				</span>
 				<button
 					type="button"
 					onClick={() => void copy()}
 					aria-label={t("source.copy")}
-					title={copied ? t("source.copied") : t("source.copy")}
-					className="shrink-0 rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+					title={copied() ? t("source.copied") : t("source.copy")}
+					class="shrink-0 rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
 				>
-					{copied ? (
-						<Check className="h-4 w-4" />
-					) : (
-						<Copy className="h-4 w-4" />
-					)}
+					<Show when={copied()} fallback={<Copy class="h-4 w-4" />}>
+						<Check class="h-4 w-4" />
+					</Show>
 				</button>
 			</dd>
 		</div>
@@ -59,14 +55,7 @@ function securityLabel(t: Translator, value: string): string {
  * translated: IMAP, POP3 and SMTP are what the client asks for too. A protocol
  * this server does not answer says so instead of showing a dead endpoint.
  */
-function ConnectionBlock({
-	label,
-	supported,
-	host,
-	port,
-	security,
-	username,
-}: {
+function ConnectionBlock(props: {
 	label: string;
 	supported: boolean;
 	host: string;
@@ -76,28 +65,39 @@ function ConnectionBlock({
 }) {
 	const { t } = useLanguage();
 	return (
-		<div className="space-y-1">
-			<h3 className="text-sm font-semibold text-neutral-900">{label}</h3>
-			{supported ? (
-				<dl className="divide-y divide-neutral-100">
-					<ConnectionField label={t("settings.clients.server")} value={host} />
-					<ConnectionField label={t("settings.clients.port")} value={port} />
+		<div class="space-y-1">
+			<h3 class="text-sm font-semibold text-neutral-900">{props.label}</h3>
+			<Show
+				when={props.supported}
+				fallback={
+					<p class="text-sm text-neutral-500">
+						{t("settings.clients.notEnabled")}
+					</p>
+				}
+			>
+				<dl class="divide-y divide-neutral-100">
+					<ConnectionField
+						label={t("settings.clients.server")}
+						value={props.host}
+					/>
+					<ConnectionField
+						label={t("settings.clients.port")}
+						value={props.port}
+					/>
 					<ConnectionField
 						label={t("settings.clients.security")}
-						value={security}
+						value={props.security}
 					/>
-					{username ? (
-						<ConnectionField
-							label={t("settings.clients.username")}
-							value={username}
-						/>
-					) : null}
+					<Show when={props.username}>
+						{(username) => (
+							<ConnectionField
+								label={t("settings.clients.username")}
+								value={username()}
+							/>
+						)}
+					</Show>
 				</dl>
-			) : (
-				<p className="text-sm text-neutral-500">
-					{t("settings.clients.notEnabled")}
-				</p>
-			)}
+			</Show>
 		</div>
 	);
 }
@@ -109,58 +109,60 @@ function ConnectionBlock({
  */
 export function ClientConnectionSettings() {
 	const { t } = useLanguage();
-	const [connection, setConnection] = useState<ClientConnection | null>(null);
-	const [failed, setFailed] = useState(false);
+	const [connection, setConnection] = createSignal<ClientConnection | null>(
+		null,
+	);
+	const [failed, setFailed] = createSignal(false);
 
-	useEffect(() => {
-		let cancelled = false;
+	onMount(() => {
 		fetchClientConnection()
-			.then((next) => {
-				if (!cancelled) setConnection(next);
-			})
-			.catch(() => {
-				if (!cancelled) setFailed(true);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
-
-	if (failed)
-		return (
-			<p className="text-sm text-red-600">{t("settings.clients.loadFailed")}</p>
-		);
-	if (!connection) return <p className="text-sm text-neutral-500">…</p>;
+			.then(setConnection)
+			.catch(() => setFailed(true));
+	});
 
 	return (
-		<div className="space-y-6">
-			<p className="text-sm text-neutral-500">
-				{t("settings.clients.description")}
-			</p>
-			<ConnectionBlock
-				label="IMAP"
-				supported={connection.imapSupported}
-				host={connection.imapHost}
-				port={String(connection.imapPort)}
-				security={securityLabel(t, connection.imapSecurity)}
-				username={connection.username}
-			/>
-			<ConnectionBlock
-				label="POP3"
-				supported={connection.pop3Supported}
-				host={connection.pop3Host}
-				port={String(connection.pop3Port)}
-				security={securityLabel(t, connection.pop3Security)}
-				username={connection.username}
-			/>
-			<ConnectionBlock
-				label="SMTP"
-				supported
-				host={connection.smtpHost}
-				port={String(connection.smtpPort)}
-				security={securityLabel(t, connection.smtpSecurity)}
-				username={connection.username}
-			/>
-		</div>
+		<Show
+			when={!failed()}
+			fallback={
+				<p class="text-sm text-red-600">{t("settings.clients.loadFailed")}</p>
+			}
+		>
+			<Show
+				when={connection()}
+				fallback={<p class="text-sm text-neutral-500">…</p>}
+			>
+				{(c) => (
+					<div class="space-y-6">
+						<p class="text-sm text-neutral-500">
+							{t("settings.clients.description")}
+						</p>
+						<ConnectionBlock
+							label="IMAP"
+							supported={c().imapSupported}
+							host={c().imapHost}
+							port={String(c().imapPort)}
+							security={securityLabel(t, c().imapSecurity)}
+							username={c().username}
+						/>
+						<ConnectionBlock
+							label="POP3"
+							supported={c().pop3Supported}
+							host={c().pop3Host}
+							port={String(c().pop3Port)}
+							security={securityLabel(t, c().pop3Security)}
+							username={c().username}
+						/>
+						<ConnectionBlock
+							label="SMTP"
+							supported
+							host={c().smtpHost}
+							port={String(c().smtpPort)}
+							security={securityLabel(t, c().smtpSecurity)}
+							username={c().username}
+						/>
+					</div>
+				)}
+			</Show>
+		</Show>
 	);
 }

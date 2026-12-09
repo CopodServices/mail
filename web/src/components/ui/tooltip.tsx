@@ -1,76 +1,76 @@
-"use client";
-
-import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { cn } from "@/lib/utils";
 import type { TooltipPosition, TooltipProps } from "./tooltip-types";
 import { getTooltipPosition } from "./tooltip-utils";
 
-export function Tooltip({
-	label,
-	children,
-	className,
-	placement = "auto",
-}: TooltipProps) {
-	const [open, setOpen] = useState(false);
-	const [position, setPosition] = useState<TooltipPosition | null>(null);
-	const triggerRef = useRef<HTMLSpanElement>(null);
-	const tooltipRef = useRef<HTMLSpanElement>(null);
+export function Tooltip(props: TooltipProps) {
+	const [open, setOpen] = createSignal(false);
+	const [position, setPosition] = createSignal<TooltipPosition | null>(null);
+	let trigger: HTMLSpanElement | undefined;
+	let tooltip: HTMLSpanElement | undefined;
 
-	useLayoutEffect(() => {
-		if (!open) return;
-
-		function updatePosition() {
-			if (!triggerRef.current || !tooltipRef.current) return;
-			setPosition(
-				getTooltipPosition(triggerRef.current, tooltipRef.current, placement),
-			);
-		}
-
-		updatePosition();
-		window.addEventListener("resize", updatePosition);
-		window.addEventListener("scroll", updatePosition, true);
-
-		return () => {
-			window.removeEventListener("resize", updatePosition);
-			window.removeEventListener("scroll", updatePosition, true);
-		};
-	}, [label, open, placement]);
-
-	if (!label) return children;
+	createEffect(
+		on(
+			() => [open(), props.label, props.placement] as const,
+			([isOpen]) => {
+				if (!isOpen) {
+					setPosition(null);
+					return;
+				}
+				const update = () => {
+					if (!trigger || !tooltip) return;
+					setPosition(
+						getTooltipPosition(trigger, tooltip, props.placement ?? "auto"),
+					);
+				};
+				queueMicrotask(update);
+				window.addEventListener("resize", update);
+				window.addEventListener("scroll", update, true);
+				onCleanup(() => {
+					window.removeEventListener("resize", update);
+					window.removeEventListener("scroll", update, true);
+				});
+			},
+		),
+	);
 
 	return (
-		<span
-			ref={triggerRef}
-			className={cn("inline-flex", className)}
-			onFocusCapture={() => setOpen(true)}
-			onBlurCapture={() => setOpen(false)}
-			onMouseEnter={() => setOpen(true)}
-			onMouseLeave={() => setOpen(false)}
-			onClickCapture={() => {
-				setOpen(false);
-				if (document.activeElement instanceof HTMLElement)
-					document.activeElement.blur();
-			}}
-		>
-			{children}
-			{open &&
-				typeof document !== "undefined" &&
-				createPortal(
-					<span
-						ref={tooltipRef}
-						role="tooltip"
-						className="pointer-events-none fixed z-[100] max-w-[min(20rem,calc(100vw-1rem))] rounded-md bg-neutral-900 px-2 py-1 text-center text-xs font-medium text-white shadow-lg"
-						style={{
-							left: position?.left ?? 0,
-							top: position?.top ?? 0,
-							visibility: position ? "visible" : "hidden",
-						}}
-					>
-						{label}
-					</span>,
-					document.body,
-				)}
-		</span>
+		<Show when={props.label} fallback={props.children}>
+			<span
+				ref={trigger}
+				class={cn("inline-flex", props.class)}
+				onFocusIn={() => setOpen(true)}
+				onFocusOut={() => setOpen(false)}
+				onMouseEnter={() => setOpen(true)}
+				onMouseLeave={() => setOpen(false)}
+				on:click={{
+					capture: true,
+					handleEvent() {
+						setOpen(false);
+						if (document.activeElement instanceof HTMLElement)
+							document.activeElement.blur();
+					},
+				}}
+			>
+				{props.children}
+				<Show when={open()}>
+					<Portal>
+						<span
+							ref={tooltip}
+							role="tooltip"
+							class="pointer-events-none fixed z-[100] max-w-[min(20rem,calc(100vw-1rem))] rounded-md bg-neutral-900 px-2 py-1 text-center text-xs font-medium text-white shadow-lg"
+							style={{
+								left: `${position()?.left ?? 0}px`,
+								top: `${position()?.top ?? 0}px`,
+								visibility: position() ? "visible" : "hidden",
+							}}
+						>
+							{props.label}
+						</span>
+					</Portal>
+				</Show>
+			</span>
+		</Show>
 	);
 }

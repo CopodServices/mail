@@ -1,39 +1,33 @@
-"use client";
-
-import { useState } from "react";
+import { createSignal, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { useShortcuts } from "@/components/shortcuts";
 import { Switch } from "@/components/ui/switch";
 
 export function InboxShortcutsSettings() {
 	const { t } = useLanguage();
-	const {
-		shortcutsEnabled,
-		shortcutsPreferenceLoading,
-		shortcutsPreferenceError,
-		setShortcutsEnabled,
-	} = useShortcuts();
-	const [saving, setSaving] = useState(false);
-	const [saveError, setSaveError] = useState<string | null>(null);
+	const shortcuts = useShortcuts();
+	const [saving, setSaving] = createSignal(false);
+	const [saveError, setSaveError] = createSignal<string | null>(null);
 
 	return (
 		<div>
-			<label className="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
-				<span className="flex-1">
-					<span className="block text-sm font-medium text-neutral-900">
+			<label class="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
+				<span class="flex-1">
+					<span class="block text-sm font-medium text-neutral-900">
 						{t("settings.shortcuts.title")}
 					</span>
-					<span className="mt-1 block text-sm text-neutral-500">
+					<span class="mt-1 block text-sm text-neutral-500">
 						{t("settings.shortcuts.description")}
 					</span>
 				</span>
 				<Switch
-					checked={shortcutsEnabled}
-					disabled={shortcutsPreferenceLoading || saving}
+					checked={shortcuts.shortcutsEnabled}
+					disabled={shortcuts.shortcutsPreferenceLoading || saving()}
 					onCheckedChange={(enabled) => {
 						setSaving(true);
 						setSaveError(null);
-						void setShortcutsEnabled(enabled)
+						void shortcuts
+							.setShortcutsEnabled(enabled)
 							.catch((error) =>
 								setSaveError(
 									error instanceof Error
@@ -46,11 +40,11 @@ export function InboxShortcutsSettings() {
 					aria-label={t("settings.shortcuts.enable")}
 				/>
 			</label>
-			{(saveError || shortcutsPreferenceError) && (
-				<p className="mt-2 px-4 text-sm text-red-600">
-					{saveError || shortcutsPreferenceError}
+			<Show when={saveError() || shortcuts.shortcutsPreferenceError}>
+				<p class="mt-2 px-4 text-sm text-red-600">
+					{saveError() || shortcuts.shortcutsPreferenceError}
 				</p>
-			)}
+			</Show>
 		</div>
 	);
 }

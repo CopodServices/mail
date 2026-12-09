@@ -1,8 +1,14 @@
-"use client";
-
 import clsx from "clsx";
-import { ChevronsUpDown, Paperclip } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronsUpDown, Paperclip } from "lucide-solid";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	on,
+	onCleanup,
+	Show,
+} from "solid-js";
 import { ContactAvatar } from "@/components/contacts/contact-avatar";
 import { useLanguage } from "@/components/language-provider";
 import { runSingleMessageAction } from "@/components/message-actions/utils";
@@ -34,152 +40,138 @@ import { ThreadMessageActions } from "./thread-message-actions";
  * The other messages in a conversation, ordered oldest to newest and collapsed
  * until opened. Readers can also expand the full visible portion at once.
  */
-export function ConversationThread({
-	currentMessageId,
-	position,
-	messages,
-	mailboxId,
-	currentAccountName,
-	ownAddress,
-	ownAddresses,
-	latestMessagesFirst,
-	expandedAll,
-	onExpandedAllChange,
-	showFullRecipientAddresses = false,
-}: ConversationThreadProps) {
+export function ConversationThread(props: ConversationThreadProps) {
 	const { t } = useLanguage();
-	const slice = partitionThread(
-		messages,
-		currentMessageId,
-		position,
-		latestMessagesFirst,
+	const slice = createMemo(() =>
+		partitionThread(
+			props.messages,
+			props.currentMessageId,
+			props.position,
+			props.latestMessagesFirst,
+		),
 	);
-	if (slice.length === 0) return null;
-	const firstMessage = slice[0];
-	const lastMessage = slice.at(-1)!;
-	const middleMessages = slice.slice(1, -1);
-	const collapsed = !expandedAll && middleMessages.length > 0;
-	const collapsedLabel = t(
-		position === "before"
-			? "thread.messagesCollapsed.older"
-			: "thread.messagesCollapsed.newer",
-		{ count: middleMessages.length },
+	const firstMessage = () => slice()[0];
+	const lastMessage = () => slice().at(-1)!;
+	const middleMessages = () => slice().slice(1, -1);
+	const collapsed = () => !props.expandedAll && middleMessages().length > 0;
+	const collapsedLabel = () =>
+		t(
+			props.position === "before"
+				? "thread.messagesCollapsed.older"
+				: "thread.messagesCollapsed.newer",
+			{ count: middleMessages().length },
+		);
+	const card = (message: () => ConversationMessageCardProps["message"]) => (
+		<ConversationMessageCard
+			message={message()}
+			mailboxId={props.mailboxId}
+			currentAccountName={props.currentAccountName}
+			ownAddress={props.ownAddress}
+			ownAddresses={props.ownAddresses}
+			showFullRecipientAddresses={props.showFullRecipientAddresses ?? false}
+		/>
 	);
 
 	return (
-		<section
-			aria-label={
-				position === "before" ? t("thread.earlier") : t("thread.later")
-			}
-			className={cn(
-				position === (latestMessagesFirst ? "before" : "after") ? "pb-6" : "",
-			)}
-		>
-			<ol
-				className={cn(
-					!collapsed && "divide-y divide-neutral-200/50",
-					latestMessagesFirst ? "border-t" : "border-b",
-					"border-neutral-200",
+		<Show when={slice().length > 0}>
+			<section
+				aria-label={
+					props.position === "before" ? t("thread.earlier") : t("thread.later")
+				}
+				class={cn(
+					props.position === (props.latestMessagesFirst ? "before" : "after")
+						? "pb-6"
+						: "",
 				)}
 			>
-				<li className={"border-t-0"}>
-					<ConversationMessageCard
-						message={firstMessage}
-						mailboxId={mailboxId}
-						currentAccountName={currentAccountName}
-						ownAddress={ownAddress}
-						ownAddresses={ownAddresses}
-						showFullRecipientAddresses={showFullRecipientAddresses}
-					/>
-				</li>
-				{collapsed ? (
-					<li className="flex items-center justify-center gap-1 py-2 text-center border-y border-neutral-100 h-px my-4">
-						<span className="bg-white px-6 flex flex-row items-center gap-2">
-							<span className="text-sm font-medium text-neutral-600">
-								{collapsedLabel}
+				<ol
+					class={cn(
+						!collapsed() && "divide-y divide-neutral-200/50",
+						props.latestMessagesFirst ? "border-t" : "border-b",
+						"border-neutral-200",
+					)}
+				>
+					<li class="border-t-0">{card(firstMessage)}</li>
+					<Show
+						when={collapsed()}
+						fallback={
+							<For each={middleMessages()}>
+								{(message) => <li>{card(() => message)}</li>}
+							</For>
+						}
+					>
+						<li class="flex items-center justify-center gap-1 py-2 text-center border-y border-neutral-100 h-px my-4">
+							<span class="bg-white px-6 flex flex-row items-center gap-2">
+								<span class="text-sm font-medium text-neutral-600">
+									{collapsedLabel()}
+								</span>
+								<button
+									type="button"
+									onClick={() => props.onExpandedAllChange(true)}
+									aria-label={t("thread.expand", { label: collapsedLabel() })}
+									title={t("thread.expand", { label: collapsedLabel() })}
+									class="inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+								>
+									<ChevronsUpDown class="h-4 w-4" />
+								</button>
 							</span>
-							<button
-								type="button"
-								onClick={() => onExpandedAllChange(true)}
-								aria-label={t("thread.expand", { label: collapsedLabel })}
-								title={t("thread.expand", { label: collapsedLabel })}
-								className="inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
-							>
-								<ChevronsUpDown className="h-4 w-4" />
-							</button>
-						</span>
-					</li>
-				) : (
-					middleMessages.map((message) => (
-						<li key={message.id}>
-							<ConversationMessageCard
-								message={message}
-								mailboxId={mailboxId}
-								currentAccountName={currentAccountName}
-								ownAddress={ownAddress}
-								ownAddresses={ownAddresses}
-								showFullRecipientAddresses={showFullRecipientAddresses}
-							/>
 						</li>
-					))
-				)}
-				{lastMessage.id !== firstMessage.id && (
-					<li>
-						<ConversationMessageCard
-							message={lastMessage}
-							mailboxId={mailboxId}
-							currentAccountName={currentAccountName}
-							ownAddress={ownAddress}
-							ownAddresses={ownAddresses}
-							showFullRecipientAddresses={showFullRecipientAddresses}
-						/>
-					</li>
-				)}
-			</ol>
-		</section>
+					</Show>
+					<Show when={lastMessage().id !== firstMessage().id}>
+						<li>{card(lastMessage)}</li>
+					</Show>
+				</ol>
+			</section>
+		</Show>
 	);
 }
 
-function ConversationMessageCard({
-	message,
-	mailboxId,
-	currentAccountName,
-	ownAddress,
-	ownAddresses,
-	defaultExpanded = false,
-	showFullRecipientAddresses = false,
-}: ConversationMessageCardProps) {
+function ConversationMessageCard(props: ConversationMessageCardProps) {
 	const { t } = useLanguage();
-	const [locallyExpanded, setLocallyExpanded] = useState(defaultExpanded);
-	const [locallyRead, setLocallyRead] = useState(message.read);
+	const [locallyExpanded, setLocallyExpanded] = createSignal(
+		props.defaultExpanded ?? false,
+	);
+	const [locallyRead, setLocallyRead] = createSignal(props.message.read);
 	// The thread endpoint lists headers only; a member's body and attachments
 	// arrive from that message's own detail call when the card is first opened.
-	const [detail, setDetail] = useState<MessageDetailResponse | null>(null);
-	const [loadingBody, setLoadingBody] = useState(false);
+	const [detail, setDetail] = createSignal<MessageDetailResponse | null>(null);
+	const [loadingBody, setLoadingBody] = createSignal(false);
 	const expanded = locallyExpanded;
-	const sender = getConversationSender(message, currentAccountName);
-	const senderEmail = getConversationSenderEmail(message);
-	const recipients = getConversationRecipients(
-		message,
-		showFullRecipientAddresses ? "full" : "address",
-	);
-	// const href = `${getMessageBackHref(message.direction, message.status)}/${message.id}`;
-	const outbound = message.direction === "outbound";
-	const memberAttachments = detail?.attachments ?? message.attachments;
-	const attachments = memberAttachments.filter(
-		(attachment) => attachment.disposition === "attachment",
-	);
-	const { visible: messageListVisible } = useMessageListVisibility();
+	const sender = () =>
+		getConversationSender(props.message, props.currentAccountName);
+	const senderEmail = () => getConversationSenderEmail(props.message);
+	const recipients = () =>
+		getConversationRecipients(
+			props.message,
+			props.showFullRecipientAddresses ? "full" : "address",
+		);
+	const outbound = () => props.message.direction === "outbound";
+	const memberAttachments = () =>
+		detail()?.attachments ?? props.message.attachments;
+	const attachments = () =>
+		memberAttachments().filter(
+			(attachment) => attachment.disposition === "attachment",
+		);
+	const list = useMessageListVisibility();
 	const isAssistantOpen = false;
-	const isAnyPanelVisible = messageListVisible || isAssistantOpen;
+	const isAnyPanelVisible = () => list.visible || isAssistantOpen;
 
-	useEffect(() => setLocallyRead(message.read), [message.read]);
+	createEffect(
+		on(
+			() => props.message.read,
+			(read) => setLocallyRead(read),
+		),
+	);
 
-	useEffect(() => {
-		if (!expanded || detail) return;
+	createEffect(() => {
+		const id = props.message.id;
+		if (!expanded() || detail()) return;
 		let cancelled = false;
+		onCleanup(() => {
+			cancelled = true;
+		});
 		setLoadingBody(true);
-		void fetchMessageDetail(message.id)
+		void fetchMessageDetail(id)
 			.then((next) => {
 				if (!cancelled) setDetail(next);
 			})
@@ -187,118 +179,113 @@ function ConversationMessageCard({
 			.finally(() => {
 				if (!cancelled) setLoadingBody(false);
 			});
-		return () => {
-			cancelled = true;
-		};
-	}, [expanded, detail, message.id]);
+	});
 
-	let body: {
-		html: string | null;
-		text: string;
-		quotedHtml: string | null;
-	} | null = null;
-	if (expanded && detail) {
+	const body = createMemo(() => {
+		const current = detail();
+		if (!expanded() || !current) return null;
+		const message = props.message;
 		const display = getMessageBodyDisplay(
-			detail.body?.textBody ?? message.textBody,
-			detail.body?.htmlBody ?? message.htmlBody,
+			current.body?.textBody ?? message.textBody,
+			current.body?.htmlBody ?? message.htmlBody,
 			message.snippet,
 		);
-		body = {
+		return {
 			html: resolveInlineAttachmentUrls(
 				display.htmlBody,
 				message.id,
-				memberAttachments,
+				memberAttachments(),
 			),
 			text: display.latestContent,
 			quotedHtml: resolveInlineAttachmentUrls(
 				display.quotedHtml,
 				message.id,
-				memberAttachments,
+				memberAttachments(),
 			),
 		};
-	}
+	});
 
 	return (
 		<article
-			className={cn(
+			class={cn(
 				"bg-white transition-colors px-6",
-				!expanded && "hover:bg-neutral-50",
-				!isAnyPanelVisible && "pl-12",
+				!expanded() && "hover:bg-neutral-50",
+				!isAnyPanelVisible() && "pl-12",
 			)}
 		>
-			<div className="w-full">
-				<div className="flex w-full flex-wrap items-start gap-x-3 py-3 pl-4">
+			<div class="w-full">
+				<div class="flex w-full flex-wrap items-start gap-x-3 py-3 pl-4">
 					<button
 						type="button"
 						onClick={() => {
-							const shouldExpand = !locallyExpanded;
+							const shouldExpand = !locallyExpanded();
 							setLocallyExpanded(shouldExpand);
-							if (!shouldExpand || locallyRead) return;
+							if (!shouldExpand || locallyRead()) return;
 							setLocallyRead(true);
-							void runSingleMessageAction(message.id, "read").catch(() =>
+							void runSingleMessageAction(props.message.id, "read").catch(() =>
 								setLocallyRead(false),
 							);
 						}}
-						aria-expanded={expanded}
-						className="flex min-w-0 flex-1 basis-40 items-center gap-3 text-left cursor-pointer"
+						aria-expanded={expanded()}
+						class="flex min-w-0 flex-1 basis-40 items-center gap-3 text-left cursor-pointer"
 					>
 						<ContactAvatar
-							mailboxId={mailboxId}
-							address={message.fromAddr}
-							name={sender}
-							hasManagedAvatar={message.fromContactHasAvatar}
-							className={expanded ? "mt-1" : ""}
+							mailboxId={props.mailboxId}
+							address={props.message.fromAddr}
+							name={sender()}
+							hasManagedAvatar={props.message.fromContactHasAvatar}
+							class={expanded() ? "mt-1" : ""}
 						/>
-						<span className="min-w-0 flex-1">
-							<div className="flex flex-col">
+						<span class="min-w-0 flex-1">
+							<div class="flex flex-col">
 								<span
-									className={cn(
+									class={cn(
 										"truncate text-sm font-semibold mt-1",
-										locallyRead || outbound
+										locallyRead() || outbound()
 											? "text-neutral-900"
 											: "font-semibold text-neutral-900",
 									)}
 								>
-									{sender}
-									{expanded && (
-										<span className="text-xs ml-1 opacity-50 font-normal">
-											&lt;{senderEmail}&gt;
+									{sender()}
+									<Show when={expanded()}>
+										<span class="text-xs ml-1 opacity-50 font-normal">
+											&lt;{senderEmail()}&gt;
 										</span>
-									)}
+									</Show>
 								</span>
-								{expanded && recipients && (
-									<span className="text-xs font-normal text-neutral-500">
-										{t("thread.to", { recipients })}
+								<Show when={expanded() && recipients()}>
+									<span class="text-xs font-normal text-neutral-500">
+										{t("thread.to", { recipients: recipients() })}
 									</span>
-								)}
+								</Show>
 							</div>
-							{!expanded && (
+							<Show when={!expanded()}>
 								<span
-									className={clsx(
-										!locallyRead ? "font-semibold" : "text-neutral-500",
+									class={clsx(
+										!locallyRead() ? "font-semibold" : "text-neutral-500",
 										"block truncate text-[13px]",
 									)}
 								>
-									{message.snippet || t("thread.noPreview")}
+									{props.message.snippet || t("thread.noPreview")}
 								</span>
-							)}
+							</Show>
 						</span>
 					</button>
 					<span
-						className={clsx(
-							!locallyRead ? "font-semibold" : "",
+						class={clsx(
+							!locallyRead() ? "font-semibold" : "",
 							"flex shrink-0 items-center gap-2 text-xs mr-2 mt-2",
 						)}
 					>
-						{attachments.length > 0 && (
+						<Show when={attachments().length > 0}>
 							<Paperclip
-								className="h-3.5 w-3.5"
+								class="h-3.5 w-3.5"
 								aria-label={t("thread.attachmentCount", {
-									count: attachments.length,
+									count: attachments().length,
 								})}
 							/>
-						)}
-						{formatUserDate(message.createdAt, {
+						</Show>
+						{formatUserDate(props.message.createdAt, {
 							month: "short",
 							day: "2-digit",
 							year: "numeric",
@@ -307,53 +294,63 @@ function ConversationMessageCard({
 						})}
 					</span>
 					<ThreadMessageActions
-						message={message}
-						mailboxId={mailboxId}
-						ownAddress={ownAddress}
-						ownAddresses={ownAddresses}
-						starOnly={!expanded}
+						message={props.message}
+						mailboxId={props.mailboxId}
+						ownAddress={props.ownAddress}
+						ownAddresses={props.ownAddresses}
+						starOnly={!expanded()}
 					/>
 				</div>
-				{expanded && (body || loadingBody) && (
-					<div className="pb-4 pl-16 pt-2">
-						{body ? (
-							<>
-								{body.html ? (
-									<EmailHtmlRenderer html={body.html} />
-								) : (
-									<pre className="whitespace-pre-wrap font-sans text-sm text-neutral-900">
-										{body.text}
-									</pre>
-								)}
-								{body.quotedHtml && (
-									<QuotedEmailToggle html={body.quotedHtml} />
-								)}
-							</>
-						) : (
-							<div className="space-y-2">
-								<Skeleton className="h-4 w-3/4" />
-								<Skeleton className="h-4 w-1/2" />
-							</div>
-						)}
-						{attachments.length > 0 && (
-							<ul className="mt-4 flex flex-wrap gap-2">
-								{attachments.map((attachment) => (
-									<li key={attachment.id}>
-										<a
-											href={`/api/messages/${message.id}/attachments/${attachment.id}`}
-											className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 hover:bg-neutral-50"
-										>
-											<Paperclip className="h-3 w-3" />
-											<span className="max-w-48 truncate">
-												{attachment.filename}
-											</span>
-										</a>
-									</li>
-								))}
+				<Show when={expanded() && (body() || loadingBody())}>
+					<div class="pb-4 pl-16 pt-2">
+						<Show
+							when={body()}
+							fallback={
+								<div class="space-y-2">
+									<Skeleton class="h-4 w-3/4" />
+									<Skeleton class="h-4 w-1/2" />
+								</div>
+							}
+						>
+							{(current) => (
+								<>
+									<Show
+										when={current().html}
+										fallback={
+											<pre class="whitespace-pre-wrap font-sans text-sm text-neutral-900">
+												{current().text}
+											</pre>
+										}
+									>
+										{(html) => <EmailHtmlRenderer html={html()} />}
+									</Show>
+									<Show when={current().quotedHtml}>
+										{(quoted) => <QuotedEmailToggle html={quoted()} />}
+									</Show>
+								</>
+							)}
+						</Show>
+						<Show when={attachments().length > 0}>
+							<ul class="mt-4 flex flex-wrap gap-2">
+								<For each={attachments()}>
+									{(attachment) => (
+										<li>
+											<a
+												href={`/api/messages/${props.message.id}/attachments/${attachment.id}`}
+												class="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 hover:bg-neutral-50"
+											>
+												<Paperclip class="h-3 w-3" />
+												<span class="max-w-48 truncate">
+													{attachment.filename}
+												</span>
+											</a>
+										</li>
+									)}
+								</For>
 							</ul>
-						)}
+						</Show>
 					</div>
-				)}
+				</Show>
 			</div>
 		</article>
 	);

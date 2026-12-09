@@ -1,6 +1,4 @@
-"use client";
-
-import { useState } from "react";
+import { createSignal, For, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import {
 	getSnoozePresets,
@@ -18,25 +16,21 @@ import { Input } from "@/components/ui/input";
 import { getUserTimeZone } from "@/lib/time/utils";
 import type { MessageSnoozeDialogProps } from "./types";
 
-export function MessageSnoozeDialog({
-	messageId,
-	open,
-	onOpenChange,
-}: MessageSnoozeDialogProps) {
+export function MessageSnoozeDialog(props: MessageSnoozeDialogProps) {
 	const { t } = useLanguage();
-	const [snoozedUntil, setSnoozedUntil] = useState(
-		() => getSnoozePresets()[0].value,
+	const [snoozedUntil, setSnoozedUntil] = createSignal(
+		getSnoozePresets()[0].value,
 	);
-	const [snoozing, setSnoozing] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [snoozing, setSnoozing] = createSignal(false);
+	const [error, setError] = createSignal<string | null>(null);
 	const snoozePresets = getSnoozePresets();
 
 	async function handleSnooze() {
 		setSnoozing(true);
 		setError(null);
 		try {
-			await snoozeMessage(messageId, snoozedUntil);
-			onOpenChange(false);
+			await snoozeMessage(props.messageId, snoozedUntil());
+			props.onOpenChange(false);
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error ? nextError.message : t("snooze.failed"),
@@ -47,47 +41,50 @@ export function MessageSnoozeDialog({
 	}
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
+		<Dialog open={props.open} onOpenChange={props.onOpenChange}>
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>{t("snooze.title")}</DialogTitle>
 					<DialogDescription>{t("snooze.description")}</DialogDescription>
 				</DialogHeader>
-				<div className="space-y-4">
-					<div className="grid gap-2 sm:grid-cols-3">
-						{snoozePresets.map((preset) => (
-							<Button
-								key={preset.labelKey}
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={() => setSnoozedUntil(preset.value)}
-							>
-								{t(preset.labelKey)}
-							</Button>
-						))}
+				<div class="space-y-4">
+					<div class="grid gap-2 sm:grid-cols-3">
+						<For each={snoozePresets}>
+							{(preset) => (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => setSnoozedUntil(preset.value)}
+								>
+									{t(preset.labelKey)}
+								</Button>
+							)}
+						</For>
 					</div>
-					<div className="space-y-2">
+					<div class="space-y-2">
 						<label
-							htmlFor={`header-snooze-until-${messageId}`}
-							className="text-sm font-medium text-neutral-700"
+							for={`header-snooze-until-${props.messageId}`}
+							class="text-sm font-medium text-neutral-700"
 						>
 							{t("snooze.selectDateTime", { timeZone: getUserTimeZone() })}
 						</label>
 						<Input
-							id={`header-snooze-until-${messageId}`}
+							id={`header-snooze-until-${props.messageId}`}
 							type="datetime-local"
-							value={snoozedUntil}
-							onChange={(event) => setSnoozedUntil(event.target.value)}
+							value={snoozedUntil()}
+							onInput={(event) => setSnoozedUntil(event.currentTarget.value)}
 						/>
 					</div>
-					{error && <p className="text-sm text-red-600">{error}</p>}
+					<Show when={error()}>
+						<p class="text-sm text-red-600">{error()}</p>
+					</Show>
 					<Button
 						type="button"
 						onClick={() => void handleSnooze()}
-						disabled={snoozing}
+						disabled={snoozing()}
 					>
-						{snoozing ? t("common.snoozing") : t("common.snooze")}
+						{snoozing() ? t("common.snoozing") : t("common.snooze")}
 					</Button>
 				</div>
 			</DialogContent>

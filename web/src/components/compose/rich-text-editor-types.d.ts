@@ -1,3 +1,4 @@
+import type { JSX } from "solid-js";
 import type { TranslationKey } from "@/lib/i18n/types";
 export type RichTextEditorProps = {
 	id: string;
@@ -8,15 +9,15 @@ export type RichTextEditorProps = {
 	quotedHtml?: string | null;
 	disabled?: boolean;
 	placeholder?: string;
-	className?: string;
-	toolbarStart?: React.ReactNode;
-	toolbarEnd?: React.ReactNode;
-	footerContent?: React.ReactNode;
+	class?: string;
+	toolbarStart?: JSX.Element;
+	toolbarEnd?: JSX.Element;
+	footerContent?: JSX.Element;
 };
 
 export type ToolbarCommand = {
 	command: string;
 	labelKey: TranslationKey;
-	icon: React.ComponentType<{ className?: string }>;
+	icon: (props: { class?: string }) => JSX.Element;
 	value?: string;
 };

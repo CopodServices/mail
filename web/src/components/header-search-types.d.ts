@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { JSX } from "solid-js";
 
 export type HeaderSearchProps = {
 	value: string;
@@ -6,6 +6,6 @@ export type HeaderSearchProps = {
 	label: string;
 	placeholder?: string;
 	onSubmit?: () => void;
-	trailing?: ReactNode;
+	trailing?: JSX.Element;
 	inputProps?: Record<string, string>;
 };

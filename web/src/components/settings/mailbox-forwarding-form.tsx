@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { createEffect, createSignal, on, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { useSelectedMailbox } from "@/components/mailbox-provider";
 import { Button } from "@/components/ui/button";
@@ -14,20 +12,31 @@ import { updateMailboxForwarding } from "@/lib/api/endpoints";
  */
 export function MailboxForwardingForm() {
 	const { t } = useLanguage();
-	const { selectedMailbox, setSelectedMailbox } = useSelectedMailbox();
-	const [value, setValue] = useState(selectedMailbox?.forwardTo ?? "");
-	const [saving, setSaving] = useState(false);
-	const [status, setStatus] = useState<"idle" | "saved" | "failed">("idle");
+	const mailbox = useSelectedMailbox();
+	const [value, setValue] = createSignal(
+		mailbox.selectedMailbox?.forwardTo ?? "",
+	);
+	const [saving, setSaving] = createSignal(false);
+	const [status, setStatus] = createSignal<"idle" | "saved" | "failed">("idle");
 
-	useEffect(() => {
-		setValue(selectedMailbox?.forwardTo ?? "");
-		setStatus("idle");
-	}, [selectedMailbox?.id, selectedMailbox?.forwardTo]);
+	createEffect(
+		on(
+			[
+				() => mailbox.selectedMailbox?.id,
+				() => mailbox.selectedMailbox?.forwardTo,
+			],
+			() => {
+				setValue(mailbox.selectedMailbox?.forwardTo ?? "");
+				setStatus("idle");
+			},
+		),
+	);
 
 	async function save() {
-		if (!selectedMailbox) return;
-		const address = selectedMailbox.localPart + "@" + selectedMailbox.hostname;
-		const trimmed = value.trim();
+		const selected = mailbox.selectedMailbox;
+		if (!selected) return;
+		const address = selected.localPart + "@" + selected.hostname;
+		const trimmed = value().trim();
 		setSaving(true);
 		setStatus("idle");
 		try {
@@ -35,7 +44,7 @@ export function MailboxForwardingForm() {
 				address,
 				trimmed ? trimmed : null,
 			);
-			setSelectedMailbox({ ...selectedMailbox, forwardTo });
+			mailbox.setSelectedMailbox({ ...selected, forwardTo });
 			setStatus("saved");
 		} catch {
 			setStatus("failed");
@@ -44,36 +53,34 @@ export function MailboxForwardingForm() {
 		}
 	}
 
-	if (!selectedMailbox) return null;
-
 	return (
-		<div className="space-y-3">
-			<Input
-				type="email"
-				value={value}
-				onChange={(event) => setValue(event.target.value)}
-				placeholder="name@example.com"
-				autoComplete="off"
-				aria-label={t("settings.forwarding.addressLabel")}
-			/>
-			<p className="text-xs text-neutral-500">
-				{t("settings.forwarding.hint")}
-			</p>
-			<div className="flex items-center gap-3">
-				<Button type="button" onClick={() => void save()} disabled={saving}>
-					{t("settings.forwarding.save")}
-				</Button>
-				{status === "saved" && (
-					<span className="text-sm text-neutral-500">
-						{t("settings.forwarding.saved")}
-					</span>
-				)}
-				{status === "failed" && (
-					<span className="text-sm text-red-600">
-						{t("settings.forwarding.saveFailed")}
-					</span>
-				)}
+		<Show when={mailbox.selectedMailbox}>
+			<div class="space-y-3">
+				<Input
+					type="email"
+					value={value()}
+					onInput={(event) => setValue(event.currentTarget.value)}
+					placeholder="name@example.com"
+					autocomplete="off"
+					aria-label={t("settings.forwarding.addressLabel")}
+				/>
+				<p class="text-xs text-neutral-500">{t("settings.forwarding.hint")}</p>
+				<div class="flex items-center gap-3">
+					<Button type="button" onClick={() => void save()} disabled={saving()}>
+						{t("settings.forwarding.save")}
+					</Button>
+					<Show when={status() === "saved"}>
+						<span class="text-sm text-neutral-500">
+							{t("settings.forwarding.saved")}
+						</span>
+					</Show>
+					<Show when={status() === "failed"}>
+						<span class="text-sm text-red-600">
+							{t("settings.forwarding.saveFailed")}
+						</span>
+					</Show>
+				</div>
 			</div>
-		</div>
+		</Show>
 	);
 }

@@ -1,21 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { type Accessor, createEffect, createSignal, on } from "solid-js";
 
-export function useMessageContentScroll(messageId: string, loading: boolean) {
-	const scrollRef = useRef<HTMLDivElement>(null);
-	const [scrolled, setScrolled] = useState(false);
+export function useMessageContentScroll(
+	messageId: Accessor<string>,
+	loading: Accessor<boolean>,
+) {
+	let scrollEl: HTMLDivElement | undefined;
+	const [scrolled, setScrolled] = createSignal(false);
 
-	useEffect(() => {
-		setScrolled((scrollRef.current?.scrollTop ?? 0) > 0);
-	}, [messageId, loading]);
+	createEffect(
+		on([messageId, loading], () => {
+			setScrolled((scrollEl?.scrollTop ?? 0) > 0);
+		}),
+	);
 
-	useEffect(() => {
-		if (scrollRef.current) scrollRef.current.scrollTop = 0;
-		setScrolled(false);
-	}, [messageId]);
+	createEffect(
+		on(messageId, () => {
+			if (scrollEl) scrollEl.scrollTop = 0;
+			setScrolled(false);
+		}),
+	);
 
 	function handleScroll() {
-		setScrolled((scrollRef.current?.scrollTop ?? 0) > 0);
+		setScrolled((scrollEl?.scrollTop ?? 0) > 0);
 	}
 
-	return { scrollRef, scrolled, handleScroll };
+	return {
+		scrollRef: (el: HTMLDivElement) => {
+			scrollEl = el;
+		},
+		scrolled,
+		handleScroll,
+	};
 }

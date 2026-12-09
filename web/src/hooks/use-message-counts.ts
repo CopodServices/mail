@@ -1,4 +1,10 @@
-import { useEffect, useState } from "react";
+import {
+	type Accessor,
+	createEffect,
+	createSignal,
+	onCleanup,
+	untrack,
+} from "solid-js";
 import type { MessageCounts, MessageCountsDelta } from "./types";
 import {
 	applyMessageCountsDelta,
@@ -24,12 +30,16 @@ const emptyCounts: MessageCounts = {
 	mailboxes: [],
 };
 
-export function useMessageCounts(mailboxId?: string | null, enabled = true) {
-	const [counts, setCounts] = useState<MessageCounts>(emptyCounts);
-	const [isLoading, setIsLoading] = useState(enabled);
+export function useMessageCounts(
+	mailboxId: Accessor<string | null | undefined>,
+	enabled: Accessor<boolean> = () => true,
+) {
+	const [counts, setCounts] = createSignal<MessageCounts>(emptyCounts);
+	const [isLoading, setIsLoading] = createSignal(untrack(enabled));
 
-	useEffect(() => {
-		if (!enabled) {
+	createEffect(() => {
+		const id = mailboxId();
+		if (!enabled()) {
 			setIsLoading(false);
 			return;
 		}
@@ -42,7 +52,7 @@ export function useMessageCounts(mailboxId?: string | null, enabled = true) {
 			const currentRequest = ++requestNumber;
 			setIsLoading(true);
 			try {
-				const nextCounts = await fetchMessageCounts(mailboxId, force);
+				const nextCounts = await fetchMessageCounts(id, force);
 				if (!cancelled && currentRequest === requestNumber)
 					setCounts(nextCounts ?? emptyCounts);
 			} finally {
@@ -69,7 +79,7 @@ export function useMessageCounts(mailboxId?: string | null, enabled = true) {
 		window.addEventListener("copod:message-counts-changed", onMessagesChanged);
 		window.addEventListener("copod:message-counts-delta", onMessageCountsDelta);
 
-		return () => {
+		onCleanup(() => {
 			cancelled = true;
 			window.removeEventListener("copod:messages-changed", onMessagesChanged);
 			window.removeEventListener(
@@ -81,8 +91,8 @@ export function useMessageCounts(mailboxId?: string | null, enabled = true) {
 				onMessageCountsDelta,
 			);
 			if (refreshTimer) window.clearTimeout(refreshTimer);
-		};
-	}, [enabled, mailboxId]);
+		});
+	});
 
 	return { counts, isLoading };
 }

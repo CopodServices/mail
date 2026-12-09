@@ -1,7 +1,5 @@
-"use client";
-
-import { Archive, Clock, Mail, MailOpen, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Archive, Clock, Mail, MailOpen, Trash2 } from "lucide-solid";
+import { createSignal, For, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,26 +20,23 @@ import {
 } from "./message-list-row-actions-utils";
 import type { MessageListRowActionsProps } from "./types";
 
-export function MessageListRowActions({
-	message,
-	onAction,
-}: MessageListRowActionsProps) {
+export function MessageListRowActions(props: MessageListRowActionsProps) {
 	const { t } = useLanguage();
-	const [snoozeOpen, setSnoozeOpen] = useState(false);
-	const [snoozedUntil, setSnoozedUntil] = useState(
-		() => getSnoozePresets()[0].value,
+	const [snoozeOpen, setSnoozeOpen] = createSignal(false);
+	const [snoozedUntil, setSnoozedUntil] = createSignal(
+		getSnoozePresets()[0].value,
 	);
-	const [snoozing, setSnoozing] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [snoozing, setSnoozing] = createSignal(false);
+	const [error, setError] = createSignal<string | null>(null);
 	const snoozePresets = getSnoozePresets();
-	const snoozed = isMessageSnoozed(message.snoozedUntil);
-	const readAction = message.read ? "unread" : "read";
+	const snoozed = () => isMessageSnoozed(props.message.snoozedUntil);
+	const readAction = () => (props.message.read ? "unread" : "read");
 
 	async function handleSnooze() {
 		setSnoozing(true);
 		setError(null);
 		try {
-			await snoozeMessage(message.id, snoozedUntil);
+			await snoozeMessage(props.message.id, snoozedUntil());
 			setSnoozeOpen(false);
 		} catch (nextError) {
 			setError(
@@ -54,16 +49,16 @@ export function MessageListRowActions({
 
 	return (
 		<>
-			<div className="pointer-events-none absolute right-6 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 pl-3 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 bg-[#f2f6fc] dark:bg-[#f2f6fc]">
+			<div class="pointer-events-none absolute right-6 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 pl-3 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 bg-[#f2f6fc] dark:bg-[#f2f6fc]">
 				<Tooltip label={t("common.archive")}>
 					<Button
 						type="button"
 						variant="ghost"
 						size="sm"
-						onClick={() => void onAction("archive")}
+						onClick={() => void props.onAction("archive")}
 						aria-label={t("common.archive")}
 					>
-						<Archive className="h-4 w-4" />
+						<Archive class="h-4 w-4" />
 					</Button>
 				</Tooltip>
 				<Tooltip label={t("common.trash")}>
@@ -71,15 +66,15 @@ export function MessageListRowActions({
 						type="button"
 						variant="ghost"
 						size="sm"
-						onClick={() => void onAction("trash")}
+						onClick={() => void props.onAction("trash")}
 						aria-label={t("common.trash")}
 					>
-						<Trash2 className="h-4 w-4" />
+						<Trash2 class="h-4 w-4" />
 					</Button>
 				</Tooltip>
 				<Tooltip
 					label={
-						readAction === "read"
+						readAction() === "read"
 							? t("common.markRead")
 							: t("common.markUnread")
 					}
@@ -88,80 +83,84 @@ export function MessageListRowActions({
 						type="button"
 						variant="ghost"
 						size="sm"
-						onClick={() => void onAction(readAction)}
+						onClick={() => void props.onAction(readAction())}
 						aria-label={
-							readAction === "read"
+							readAction() === "read"
 								? t("common.markRead")
 								: t("common.markUnread")
 						}
 					>
-						{readAction === "read" ? (
-							<MailOpen className="h-4 w-4" />
-						) : (
-							<Mail className="h-4 w-4" />
-						)}
+						<Show
+							when={readAction() === "read"}
+							fallback={<Mail class="h-4 w-4" />}
+						>
+							<MailOpen class="h-4 w-4" />
+						</Show>
 					</Button>
 				</Tooltip>
-				<Tooltip label={snoozed ? t("common.unsnooze") : t("common.snooze")}>
+				<Tooltip label={snoozed() ? t("common.unsnooze") : t("common.snooze")}>
 					<Button
 						type="button"
 						variant="ghost"
 						size="sm"
 						onClick={() => {
-							if (snoozed) {
-								void unsnoozeMessage(message.id);
+							if (snoozed()) {
+								void unsnoozeMessage(props.message.id);
 								return;
 							}
 							setSnoozeOpen(true);
 						}}
-						aria-label={snoozed ? t("common.unsnooze") : t("common.snooze")}
+						aria-label={snoozed() ? t("common.unsnooze") : t("common.snooze")}
 					>
-						<Clock className="h-4 w-4" />
+						<Clock class="h-4 w-4" />
 					</Button>
 				</Tooltip>
 			</div>
 
-			<Dialog open={snoozeOpen} onOpenChange={setSnoozeOpen}>
+			<Dialog open={snoozeOpen()} onOpenChange={setSnoozeOpen}>
 				<DialogContent>
 					<DialogHeader>
 						<DialogTitle>{t("snooze.title")}</DialogTitle>
 						<DialogDescription>{t("snooze.description")}</DialogDescription>
 					</DialogHeader>
-					<div className="space-y-4">
-						<div className="grid gap-2 sm:grid-cols-3">
-							{snoozePresets.map((preset) => (
-								<Button
-									key={preset.labelKey}
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={() => setSnoozedUntil(preset.value)}
-								>
-									{t(preset.labelKey)}
-								</Button>
-							))}
+					<div class="space-y-4">
+						<div class="grid gap-2 sm:grid-cols-3">
+							<For each={snoozePresets}>
+								{(preset) => (
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										onClick={() => setSnoozedUntil(preset.value)}
+									>
+										{t(preset.labelKey)}
+									</Button>
+								)}
+							</For>
 						</div>
-						<div className="space-y-2">
+						<div class="space-y-2">
 							<label
-								htmlFor={`snooze-until-${message.id}`}
-								className="text-sm font-medium text-neutral-700"
+								for={`snooze-until-${props.message.id}`}
+								class="text-sm font-medium text-neutral-700"
 							>
 								{t("snooze.selectDateTime", { timeZone: getUserTimeZone() })}
 							</label>
 							<Input
-								id={`snooze-until-${message.id}`}
+								id={`snooze-until-${props.message.id}`}
 								type="datetime-local"
-								value={snoozedUntil}
-								onChange={(event) => setSnoozedUntil(event.target.value)}
+								value={snoozedUntil()}
+								onInput={(event) => setSnoozedUntil(event.currentTarget.value)}
 							/>
 						</div>
-						{error && <p className="text-sm text-red-600">{error}</p>}
+						<Show when={error()}>
+							<p class="text-sm text-red-600">{error()}</p>
+						</Show>
 						<Button
 							type="button"
 							onClick={() => void handleSnooze()}
-							disabled={snoozing}
+							disabled={snoozing()}
 						>
-							{snoozing ? t("common.snoozing") : t("common.snooze")}
+							{snoozing() ? t("common.snoozing") : t("common.snooze")}
 						</Button>
 					</div>
 				</DialogContent>

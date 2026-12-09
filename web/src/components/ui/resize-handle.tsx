@@ -1,42 +1,35 @@
-"use client";
-
-import type { PointerEvent } from "react";
-import { useRef } from "react";
 import type { ResizeHandleProps } from "./resize-handle-types";
 
-export function ResizeHandle({
-	label,
-	onResizeStart,
-	onResize,
-	onResizeEnd,
-}: ResizeHandleProps) {
-	const startX = useRef<number | null>(null);
+export function ResizeHandle(props: ResizeHandleProps) {
+	let startX: number | null = null;
 
-	function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
+	function handlePointerDown(
+		event: PointerEvent & { currentTarget: HTMLDivElement },
+	) {
 		if (event.button !== 0) return;
-		startX.current = event.clientX;
+		startX = event.clientX;
 		event.currentTarget.setPointerCapture(event.pointerId);
-		onResizeStart?.();
+		props.onResizeStart?.();
 		event.preventDefault();
 	}
 
-	function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
-		if (startX.current === null) return;
-		onResize(event.clientX - startX.current);
+	function handlePointerMove(event: PointerEvent) {
+		if (startX === null) return;
+		props.onResize(event.clientX - startX);
 	}
 
 	function handlePointerEnd() {
-		if (startX.current === null) return;
-		startX.current = null;
-		onResizeEnd?.();
+		if (startX === null) return;
+		startX = null;
+		props.onResizeEnd?.();
 	}
 
 	return (
 		<div
 			role="separator"
-			aria-label={label}
+			aria-label={props.label}
 			aria-orientation="vertical"
-			className="absolute inset-y-0 right-0 z-20 w-2 translate-x-1/2 cursor-col-resize touch-none"
+			class="absolute inset-y-0 right-0 z-20 w-2 translate-x-1/2 cursor-col-resize touch-none"
 			onPointerDown={handlePointerDown}
 			onPointerMove={handlePointerMove}
 			onPointerUp={handlePointerEnd}

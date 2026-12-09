@@ -59,7 +59,6 @@ describe("folder badges", () => {
 		] as MessageFolder[]) {
 			expect(getFolderBadgeCount(folder, counts.folders)).toBe(
 				counts.folders[folder].unread,
-				folder,
 			);
 		}
 	});

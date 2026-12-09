@@ -1,52 +1,49 @@
-"use client";
-
-import { TextAlignJustify } from "lucide-react";
-import Link from "next/link";
+import { A } from "@solidjs/router";
+import { TextAlignJustify } from "lucide-solid";
+import { Show } from "solid-js";
 import { useBranding } from "./branding-provider";
 import { useLanguage } from "./language-provider";
 import { useSidebar } from "./sidebar-state";
 import type { SidebarHeaderProps } from "./sidebar-state-types";
 import { Tooltip } from "./ui/tooltip";
 
-export function SidebarHeader({ href, label }: SidebarHeaderProps) {
+export function SidebarHeader(props: SidebarHeaderProps) {
 	const { t } = useLanguage();
 	const branding = useBranding();
-	const { minimal, toggle } = useSidebar();
-	const toggleButton = (
+	const sidebar = useSidebar();
+	const toggleButton = () => (
 		<button
 			type="button"
-			onClick={toggle}
-			className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-200"
+			onClick={() => sidebar.toggle()}
+			class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-200"
 			aria-label={
-				minimal ? t("navigation.expandMenu") : t("navigation.collapseMenu")
+				sidebar.minimal
+					? t("navigation.expandMenu")
+					: t("navigation.collapseMenu")
 			}
 		>
-			{minimal ? (
+			<Show when={sidebar.minimal} fallback={<TextAlignJustify size={18} />}>
 				<img src={branding.iconUrl} height={32} width={32} alt="" />
-			) : (
-				<TextAlignJustify size={18} />
-			)}
+			</Show>
 		</button>
 	);
 	return (
 		<div
-			className={`mb-3 flex h-10 items-center ${minimal ? "" : "gap-2 px-1"}`}
+			class={`mb-3 flex h-10 items-center ${sidebar.minimal ? "" : "gap-2 px-1"}`}
 		>
-			{minimal ? (
+			<Show when={sidebar.minimal} fallback={toggleButton()}>
 				<Tooltip label={t("navigation.expandMenu")} placement="right">
-					{toggleButton}
+					{toggleButton()}
 				</Tooltip>
-			) : (
-				toggleButton
-			)}
-			{!minimal && (
-				<Link href={href} className="flex min-w-0 items-center gap-3">
+			</Show>
+			<Show when={!sidebar.minimal}>
+				<A href={props.href} class="flex min-w-0 items-center gap-3">
 					<img src={branding.iconUrl} height={32} width={32} alt="" />
-					<span className="truncate text-lg font-semibold text-neutral-800">
-						{label ?? branding.appName}
+					<span class="truncate text-lg font-semibold text-neutral-800">
+						{props.label ?? branding.appName}
 					</span>
-				</Link>
-			)}
+				</A>
+			</Show>
 		</div>
 	);
 }

@@ -7,7 +7,7 @@ import {
 	ShieldAlert,
 	Star,
 	Trash2,
-} from "lucide-react";
+} from "lucide-solid";
 import type { MessageFolderConfig } from "./types";
 
 export const inboxFolderConfig: MessageFolderConfig = {

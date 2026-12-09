@@ -4,5 +4,5 @@ export type ContactAvatarProps = {
 	name: string;
 	hasManagedAvatar?: boolean;
 	managedAvatarUrl?: string;
-	className?: string;
+	class?: string;
 };

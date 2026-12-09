@@ -1,6 +1,6 @@
 import type { TranslationKey } from "@/lib/i18n/types";
-import type { LucideIcon } from "lucide-react";
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { LucideIcon } from "@/lib/icon-types";
+import type { JSX, Setter } from "solid-js";
 import type { Message, MessageFolder } from "@/hooks/types";
 import type { BulkMessageAction } from "@/lib/api/types";
 
@@ -49,7 +49,7 @@ export type MessageFolderPageProps = {
 };
 
 export type MessageSplitLayoutProps = {
-	children: ReactNode;
+	children: JSX.Element;
 	config: MessageFolderConfig;
 	selectedMessageId?: string;
 };
@@ -77,7 +77,7 @@ export type SelectedMessage = Pick<Message, "id" | "read">;
 
 type MessageSelectionControl = {
 	selectedMessages: SelectedMessage[];
-	setSelectedMessages: Dispatch<SetStateAction<SelectedMessage[]>>;
+	setSelectedMessages: Setter<SelectedMessage[]>;
 };
 
 export type BulkMessageSelectionPaneProps = {

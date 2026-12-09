@@ -28,7 +28,7 @@ web-install: ## Install the web client dependencies
 web-dev: ## Run the web client at http://localhost:3002
 	cd web && bun run dev
 
-web-build: ## Static export of the web client into web/out
+web-build: ## Static build of the web client into web/.output/public
 	cd web && bun run build
 
 web-test: ## Run the web client tests (the contract test uses MAIL_API_URL)
@@ -52,7 +52,7 @@ admin-web-install: ## Install the admin panel dependencies
 admin-web-dev: ## Run the admin panel at http://localhost:3003
 	cd admin-web && bun run dev
 
-admin-web-build: ## Static export of the admin panel into admin-web/out
+admin-web-build: ## Static build of the admin panel into admin-web/.output/public
 	cd admin-web && bun run build
 
 admin-web-test: ## Lint and test the admin panel

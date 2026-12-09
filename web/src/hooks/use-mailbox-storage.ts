@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import { fetchMailboxStorage } from "@/lib/api/endpoints";
 
 const REFRESH_DEBOUNCE_MS = 150;
@@ -15,13 +13,14 @@ export type MailboxStorageState = {
  * mailbox list is the source of truth (a session sees only its own mailbox).
  */
 export function useMailboxStorage(
-	mailboxId?: string | null,
-	enabled = true,
-): MailboxStorageState | null {
-	const [storage, setStorage] = useState<MailboxStorageState | null>(null);
+	mailboxId: Accessor<string | null | undefined>,
+	enabled: Accessor<boolean> = () => true,
+): Accessor<MailboxStorageState | null> {
+	const [storage, setStorage] = createSignal<MailboxStorageState | null>(null);
 
-	useEffect(() => {
-		if (!enabled || !mailboxId) return;
+	createEffect(() => {
+		const id = mailboxId();
+		if (!enabled() || !id) return;
 		let cancelled = false;
 		let refreshTimer: number | null = null;
 		let requestNumber = 0;
@@ -30,7 +29,7 @@ export function useMailboxStorage(
 			const currentRequest = ++requestNumber;
 			try {
 				const items = await fetchMailboxStorage();
-				const found = items.find((item) => item.mailboxId === mailboxId);
+				const found = items.find((item) => item.mailboxId === id);
 				if (!cancelled && currentRequest === requestNumber && found) {
 					setStorage({
 						usedBytes: found.usedBytes,
@@ -55,13 +54,13 @@ export function useMailboxStorage(
 		window.addEventListener("copod:messages-changed", refresh);
 		window.addEventListener("copod:message-counts-changed", refresh);
 
-		return () => {
+		onCleanup(() => {
 			cancelled = true;
 			window.removeEventListener("copod:messages-changed", refresh);
 			window.removeEventListener("copod:message-counts-changed", refresh);
 			if (refreshTimer) window.clearTimeout(refreshTimer);
-		};
-	}, [enabled, mailboxId]);
+		});
+	});
 
 	return storage;
 }

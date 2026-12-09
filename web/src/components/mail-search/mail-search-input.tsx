@@ -1,6 +1,4 @@
-"use client";
-
-import { X } from "lucide-react";
+import { X } from "lucide-solid";
 import { HeaderSearch } from "@/components/header-search";
 import { useLanguage } from "@/components/language-provider";
 import { useShortcuts } from "@/components/shortcuts";
@@ -8,37 +6,39 @@ import { useMailSearch } from "./mail-search-context";
 
 export function MailSearchInput() {
 	const { t } = useLanguage();
-	const { input: query, setQuery } = useMailSearch();
-	const { openCommandPalette, shortcutsEnabled, shortcutsPreferenceLoading } =
-		useShortcuts();
-	const showShortcutHints = shortcutsEnabled && !shortcutsPreferenceLoading;
+	const search = useMailSearch();
+	const shortcuts = useShortcuts();
+	const showShortcutHints = () =>
+		shortcuts.shortcutsEnabled && !shortcuts.shortcutsPreferenceLoading;
 
 	return (
 		<HeaderSearch
-			value={query}
-			onChange={setQuery}
+			value={search.input}
+			onChange={search.setQuery}
 			label={t("search.mail")}
-			placeholder={showShortcutHints ? t("search.mailHint") : t("search.mail")}
+			placeholder={
+				showShortcutHints() ? t("search.mailHint") : t("search.mail")
+			}
 			inputProps={{ "data-mail-search-input": "" }}
 			trailing={
-				query ? (
+				search.input ? (
 					<button
 						type="button"
 						onMouseDown={(event) => event.preventDefault()}
-						onClick={() => setQuery("")}
-						className="rounded-full p-1 text-neutral-500 hover:bg-blue-100 hover:text-neutral-800"
+						onClick={() => search.setQuery("")}
+						class="rounded-full p-1 text-neutral-500 hover:bg-blue-100 hover:text-neutral-800"
 						aria-label={t("search.clear")}
 					>
-						<X className="h-4 w-4" />
+						<X class="h-4 w-4" />
 					</button>
-				) : showShortcutHints ? (
+				) : showShortcutHints() ? (
 					<button
 						type="button"
-						onClick={openCommandPalette}
-						className="hidden sm:flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-neutral-500 bg-white/70 hover:bg-white border border-neutral-200/80 rounded-md shadow-2xs transition-colors"
+						onClick={() => shortcuts.openCommandPalette()}
+						class="hidden sm:flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-neutral-500 bg-white/70 hover:bg-white border border-neutral-200/80 rounded-md shadow-2xs transition-colors"
 						title={t("search.openPalette")}
 					>
-						<span className="text-[11px] font-mono">⌘K</span>
+						<span class="text-[11px] font-mono">⌘K</span>
 					</button>
 				) : null
 			}

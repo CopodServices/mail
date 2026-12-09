@@ -1,5 +1,4 @@
-"use client";
-
+import { useNavigate } from "@solidjs/router";
 import {
 	Archive,
 	Clock,
@@ -12,10 +11,15 @@ import {
 	ShieldAlert,
 	Star,
 	Trash2,
-} from "lucide-react";
-import { useRouter } from "next/navigation";
-import type React from "react";
-import { createContext, useContext, useMemo, useState } from "react";
+} from "lucide-solid";
+import {
+	createContext,
+	createMemo,
+	createSignal,
+	type JSX,
+	Show,
+	useContext,
+} from "solid-js";
 import { useCompose } from "@/components/compose/compose-context";
 import { useLanguage } from "@/components/language-provider";
 import { CommandPalette } from "./command-palette";
@@ -24,10 +28,11 @@ import type { CommandItem, ShortcutDefinition } from "./types";
 import { useHotkeys } from "./use-hotkeys";
 import { useShortcutsEnabled } from "./use-shortcuts-enabled";
 
+/** The fields are getters: read them where they are used so they stay reactive. */
 interface ShortcutsContextValue {
-	shortcutsEnabled: boolean;
-	shortcutsPreferenceLoading: boolean;
-	shortcutsPreferenceError: string | null;
+	readonly shortcutsEnabled: boolean;
+	readonly shortcutsPreferenceLoading: boolean;
+	readonly shortcutsPreferenceError: string | null;
 	setShortcutsEnabled: (enabled: boolean) => Promise<void>;
 	openCommandPalette: () => void;
 	closeCommandPalette: () => void;
@@ -35,8 +40,8 @@ interface ShortcutsContextValue {
 	closeHelpModal: () => void;
 	registerShortcut: (shortcut: ShortcutDefinition) => void;
 	registerCommand: (command: CommandItem) => void;
-	shortcuts: ShortcutDefinition[];
-	commands: CommandItem[];
+	readonly shortcuts: ShortcutDefinition[];
+	readonly commands: CommandItem[];
 }
 
 const ShortcutsContext = createContext<ShortcutsContextValue | null>(null);
@@ -49,18 +54,16 @@ export function useShortcuts() {
 	return ctx;
 }
 
-export function ShortcutsProvider({
-	children,
-	extraShortcuts = [],
-	extraCommands = [],
-}: {
-	children: React.ReactNode;
+export function ShortcutsProvider(props: {
+	children: JSX.Element;
 	extraShortcuts?: ShortcutDefinition[];
 	extraCommands?: CommandItem[];
 }) {
 	const { t } = useLanguage();
-	const router = useRouter();
-	const { openComposer } = useCompose();
+	const navigate = useNavigate();
+	const router = { push: (href: string) => navigate(href) };
+	const compose = useCompose();
+	const openComposer = () => compose.openComposer();
 	const {
 		enabled: shortcutsEnabled,
 		error: shortcutsPreferenceError,
@@ -68,21 +71,22 @@ export function ShortcutsProvider({
 		setEnabled: setShortcutsEnabled,
 	} = useShortcutsEnabled();
 
-	const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-	const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
-	const [customShortcuts, setCustomShortcuts] =
-		useState<ShortcutDefinition[]>(extraShortcuts);
-	const [customCommands, setCustomCommands] =
-		useState<CommandItem[]>(extraCommands);
+	const [isCommandPaletteOpen, setIsCommandPaletteOpen] = createSignal(false);
+	const [isHelpModalOpen, setIsHelpModalOpen] = createSignal(false);
+	const [customShortcuts, setCustomShortcuts] = createSignal<
+		ShortcutDefinition[]
+	>(props.extraShortcuts ?? []);
+	const [customCommands, setCustomCommands] = createSignal<CommandItem[]>(
+		props.extraCommands ?? [],
+	);
+	const active = () => shortcutsEnabled() && !shortcutsPreferenceLoading();
 
 	const openCommandPalette = () => {
-		if (shortcutsEnabled && !shortcutsPreferenceLoading)
-			setIsCommandPaletteOpen(true);
+		if (active()) setIsCommandPaletteOpen(true);
 	};
 	const closeCommandPalette = () => setIsCommandPaletteOpen(false);
 	const openHelpModal = () => {
-		if (shortcutsEnabled && !shortcutsPreferenceLoading)
-			setIsHelpModalOpen(true);
+		if (active()) setIsHelpModalOpen(true);
 	};
 	const closeHelpModal = () => setIsHelpModalOpen(false);
 
@@ -111,7 +115,7 @@ export function ShortcutsProvider({
 	};
 
 	// Base navigation and global shortcuts
-	const baseShortcuts = useMemo<ShortcutDefinition[]>(() => {
+	const baseShortcuts = createMemo<ShortcutDefinition[]>(() => {
 		return [
 			{
 				key: "k",
@@ -203,16 +207,14 @@ export function ShortcutsProvider({
 					setIsHelpModalOpen(false);
 				},
 			},
-			...customShortcuts,
+			...customShortcuts(),
 		];
-	}, [router, openComposer, customShortcuts, t]);
-
-	useHotkeys(baseShortcuts, {
-		enabled: shortcutsEnabled && !shortcutsPreferenceLoading,
 	});
 
+	useHotkeys(baseShortcuts, { enabled: active });
+
 	// Base Command Palette actions
-	const allCommands = useMemo<CommandItem[]>(() => {
+	const allCommands = createMemo<CommandItem[]>(() => {
 		const builtins: CommandItem[] = [
 			{
 				id: "compose",
@@ -306,41 +308,49 @@ export function ShortcutsProvider({
 			},
 		];
 
-		return [...builtins, ...customCommands];
-	}, [router, openComposer, customCommands, t]);
+		return [...builtins, ...customCommands()];
+	});
+
+	const value: ShortcutsContextValue = {
+		get shortcutsEnabled() {
+			return shortcutsEnabled();
+		},
+		get shortcutsPreferenceLoading() {
+			return shortcutsPreferenceLoading();
+		},
+		get shortcutsPreferenceError() {
+			return shortcutsPreferenceError();
+		},
+		setShortcutsEnabled,
+		openCommandPalette,
+		closeCommandPalette,
+		openHelpModal,
+		closeHelpModal,
+		registerShortcut,
+		registerCommand,
+		get shortcuts() {
+			return baseShortcuts();
+		},
+		get commands() {
+			return allCommands();
+		},
+	};
 
 	return (
-		<ShortcutsContext.Provider
-			value={{
-				shortcutsEnabled,
-				shortcutsPreferenceLoading,
-				shortcutsPreferenceError,
-				setShortcutsEnabled,
-				openCommandPalette,
-				closeCommandPalette,
-				openHelpModal,
-				closeHelpModal,
-				registerShortcut,
-				registerCommand,
-				shortcuts: baseShortcuts,
-				commands: allCommands,
-			}}
-		>
-			{children}
-			{shortcutsEnabled && !shortcutsPreferenceLoading && (
-				<>
-					<CommandPalette
-						isOpen={isCommandPaletteOpen}
-						onClose={closeCommandPalette}
-						commands={allCommands}
-					/>
-					<ShortcutsHelpDialog
-						isOpen={isHelpModalOpen}
-						onClose={closeHelpModal}
-						shortcuts={baseShortcuts}
-					/>
-				</>
-			)}
+		<ShortcutsContext.Provider value={value}>
+			{props.children}
+			<Show when={active()}>
+				<CommandPalette
+					isOpen={isCommandPaletteOpen()}
+					onClose={closeCommandPalette}
+					commands={allCommands()}
+				/>
+				<ShortcutsHelpDialog
+					isOpen={isHelpModalOpen()}
+					onClose={closeHelpModal}
+					shortcuts={baseShortcuts()}
+				/>
+			</Show>
 		</ShortcutsContext.Provider>
 	);
 }

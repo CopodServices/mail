@@ -8,7 +8,7 @@ import {
 	Image,
 	Music,
 	Presentation,
-} from "lucide-react";
+} from "lucide-solid";
 import type { MessageAttachment } from "@/components/messages/message-detail/types";
 import type { AttachmentVisual } from "./message-attachment-card-types";
 import { getAttachmentPreviewKind } from "./message-attachment-viewer-utils";

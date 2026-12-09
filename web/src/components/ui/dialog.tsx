@@ -1,84 +1,83 @@
-"use client";
-
-import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
-import type * as React from "react";
+import { Dialog as Kobalte } from "@kobalte/core/dialog";
+import { X } from "lucide-solid";
+import { type ComponentProps, type JSX, splitProps } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { cn } from "@/lib/utils";
 
-export const Dialog = DialogPrimitive.Root;
-export const DialogTrigger = DialogPrimitive.Trigger;
+export const Dialog = Kobalte;
+export const DialogTrigger = Kobalte.Trigger;
 
-export function DialogContent({
-	className,
-	children,
-	closeLabel,
-	overlayClassName,
-	closeClassName,
-	...props
-}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
-	closeLabel?: string;
-	overlayClassName?: string;
-	closeClassName?: string;
-}) {
+export function DialogContent(
+	props: ComponentProps<typeof Kobalte.Content> & {
+		closeLabel?: string;
+		overlayClass?: string;
+		closeClass?: string;
+		children?: JSX.Element;
+	},
+) {
 	const { t } = useLanguage();
+	const [local, rest] = splitProps(props, [
+		"class",
+		"children",
+		"closeLabel",
+		"overlayClass",
+		"closeClass",
+	]);
 	return (
-		<DialogPrimitive.Portal>
-			<DialogPrimitive.Overlay
-				className={cn(
+		<Kobalte.Portal>
+			<Kobalte.Overlay
+				class={cn(
 					"dialog-overlay fixed inset-0 z-50 bg-black/35",
-					overlayClassName,
+					local.overlayClass,
 				)}
 			/>
-			<DialogPrimitive.Content
-				className={cn(
+			<Kobalte.Content
+				class={cn(
 					"dialog-content fixed left-1/2 top-1/2 z-50 w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-6 shadow-xl",
-					className,
+					local.class,
 				)}
-				{...props}
+				{...rest}
 			>
-				{children}
-				<DialogPrimitive.Close
-					className={cn(
+				{local.children}
+				<Kobalte.CloseButton
+					class={cn(
 						"absolute right-4 top-4 rounded-full p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
-						closeClassName,
+						local.closeClass,
 					)}
 				>
-					<X className="h-4 w-4" />
-					<span className="sr-only">{closeLabel ?? t("navigation.close")}</span>
-				</DialogPrimitive.Close>
-			</DialogPrimitive.Content>
-		</DialogPrimitive.Portal>
+					<X class="h-4 w-4" />
+					<span class="sr-only">
+						{local.closeLabel ?? t("navigation.close")}
+					</span>
+				</Kobalte.CloseButton>
+			</Kobalte.Content>
+		</Kobalte.Portal>
 	);
 }
 
-export function DialogHeader({
-	className,
-	...props
-}: React.HTMLAttributes<HTMLDivElement>) {
-	return <div className={cn("mb-5 space-y-1.5", className)} {...props} />;
+export function DialogHeader(props: JSX.HTMLAttributes<HTMLDivElement>) {
+	const [local, rest] = splitProps(props, ["class"]);
+	return <div class={cn("mb-5 space-y-1.5", local.class)} {...rest} />;
 }
 
-export function DialogTitle({
-	className,
-	...props
-}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
+export function DialogTitle(props: ComponentProps<typeof Kobalte.Title>) {
+	const [local, rest] = splitProps(props, ["class"]);
 	return (
-		<DialogPrimitive.Title
-			className={cn("text-lg font-semibold text-neutral-900", className)}
-			{...props}
+		<Kobalte.Title
+			class={cn("text-lg font-semibold text-neutral-900", local.class)}
+			{...rest}
 		/>
 	);
 }
 
-export function DialogDescription({
-	className,
-	...props
-}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>) {
+export function DialogDescription(
+	props: ComponentProps<typeof Kobalte.Description>,
+) {
+	const [local, rest] = splitProps(props, ["class"]);
 	return (
-		<DialogPrimitive.Description
-			className={cn("text-sm text-neutral-500", className)}
-			{...props}
+		<Kobalte.Description
+			class={cn("text-sm text-neutral-500", local.class)}
+			{...rest}
 		/>
 	);
 }

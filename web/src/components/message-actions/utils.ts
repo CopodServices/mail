@@ -3,7 +3,7 @@ import {
 	InboxIcon,
 	ShieldAlertIcon,
 	Trash2Icon,
-} from "lucide-react";
+} from "lucide-solid";
 import {
 	escapeHtml,
 	htmlToPlainText,

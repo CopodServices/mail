@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import type { ThreadMessage } from "@/hooks/types";
 import { type ApiThreadMessage, adaptThreadMessage } from "@/lib/api/adapters";
 import { apiFetch } from "@/lib/api/client";
@@ -6,20 +6,21 @@ import type { UseMessageThreadResult } from "./conversation-thread-types";
 
 /** Loads every message in the conversation of `messageId`; refetches when mail changes. */
 export function useMessageThread(
-	messageId: string,
-	threadId: string | null | undefined,
+	messageId: Accessor<string>,
+	threadId: Accessor<string | null | undefined>,
 ): UseMessageThreadResult {
-	const [messages, setMessages] = useState<ThreadMessage[]>([]);
-	const [loading, setLoading] = useState(false);
+	const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
+	const [loading, setLoading] = createSignal(false);
 
-	useEffect(() => {
-		if (!threadId) return;
+	createEffect(() => {
+		const id = messageId();
+		if (!threadId()) return;
 		let cancelled = false;
 		let refreshTimer: number | null = null;
 		async function load() {
 			setLoading(true);
 			try {
-				const response = await apiFetch(`/api/messages/${messageId}/thread`);
+				const response = await apiFetch(`/api/messages/${id}/thread`);
 				const payload = (await response.json()) as {
 					data?: { messages?: ApiThreadMessage[] };
 				};
@@ -45,12 +46,19 @@ export function useMessageThread(
 			}, 150);
 		}
 		window.addEventListener("copod:messages-changed", scheduleLoad);
-		return () => {
+		onCleanup(() => {
 			cancelled = true;
 			window.removeEventListener("copod:messages-changed", scheduleLoad);
 			if (refreshTimer) window.clearTimeout(refreshTimer);
-		};
-	}, [messageId, threadId]);
+		});
+	});
 
-	return { messages: threadId ? messages : [], loading };
+	return {
+		get messages() {
+			return threadId() ? messages() : [];
+		},
+		get loading() {
+			return loading();
+		},
+	};
 }
