@@ -2630,3 +2630,222 @@ async fn pop3_block(reader: &mut Pop3Reader, writer: &mut Pop3Writer, line: &str
         }
     }
 }
+
+/// The operator views the admin service reads: statistics, the queue with its
+/// retry and cancel transitions, the spam engine, the per-domain mailbox list
+/// and a domain delete that takes its mailboxes' messages along. Postgres alone:
+///
+///     MAIL_TEST_INTEGRATION=1 cargo test --all operator_views
+#[tokio::test]
+async fn operator_views_cover_stats_queue_and_domains() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let mut config = test_config();
+    config.api_key = Some("operator-key".to_string());
+    let config = Arc::new(config);
+    let db = Database::connect(&config.database_url)
+        .await
+        .expect("connect");
+    Migrator::up(&db, None).await.expect("migrate");
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: MailStore::new(&config.s3).expect("object store"),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+
+    let domain = format!("operator-{}.example", Uuid::now_v7().simple());
+    let other = format!("other-{}.example", Uuid::now_v7().simple());
+    repo::ensure_domain(&db, &domain).await.unwrap();
+    repo::ensure_domain(&db, &other).await.unwrap();
+    let address = format!("ops@{domain}");
+    let mailbox = repo::create_mailbox(&db, &address, "secret").await.unwrap();
+    let elsewhere = repo::create_mailbox(&db, &format!("x@{other}"), "secret")
+        .await
+        .unwrap();
+
+    let held = insert_message(
+        &db,
+        &mailbox,
+        message::Direction::Inbound,
+        message::Status::Quarantined,
+        1,
+    )
+    .await;
+    let copy = insert_message(
+        &db,
+        &mailbox,
+        message::Direction::Outbound,
+        message::Status::Stored,
+        2,
+    )
+    .await;
+    let failed = queue_job(
+        &db,
+        &mailbox,
+        copy,
+        outbound_job::JobStatus::Failed,
+        Some("550 no such user"),
+        None,
+    )
+    .await;
+    let waiting = queue_job(
+        &db,
+        &mailbox,
+        copy,
+        outbound_job::JobStatus::Pending,
+        None,
+        Some(Utc::now() + chrono::Duration::hours(1)),
+    )
+    .await;
+
+    let send = |method: &'static str, path: String, key: Option<&'static str>| {
+        let app = crate::api::router(state.clone());
+        async move {
+            let mut builder = Request::builder().method(method).uri(path);
+            if let Some(key) = key {
+                builder = builder.header("authorization", format!("Bearer {key}"));
+            }
+            let response = app
+                .oneshot(builder.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, body)
+        }
+    };
+    let key = Some("operator-key");
+
+    // Every operator view is closed without the key.
+    for path in ["/api/stats", "/api/queue", "/api/spam/engine"] {
+        assert_eq!(
+            send("GET", path.to_string(), None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+    }
+
+    let (status, body) = send("GET", "/api/stats".to_string(), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["data"]["quarantined"].as_i64().unwrap() >= 1, "{body}");
+    assert!(
+        body["data"]["queue"]["failed"].as_i64().unwrap() >= 1,
+        "{body}"
+    );
+
+    // The failed job is listed under its status, with its copy's subject.
+    let (status, body) = send("GET", "/api/queue?status=failed&limit=200".to_string(), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["id"] == failed.to_string())
+        .expect("the failed job is listed")
+        .clone();
+    assert_eq!(listed["subject"], "message 2");
+    assert_eq!(listed["last_error"], "550 no such user");
+    assert_eq!(
+        send("GET", "/api/queue?status=bogus".to_string(), key)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Paging walks the queue without repeating a row.
+    let (_, first) = send("GET", "/api/queue?limit=1".to_string(), key).await;
+    let cursor = first["meta"]["next_cursor"].as_str().expect("a next page");
+    let (status, second) = send("GET", format!("/api/queue?limit=1&cursor={cursor}"), key).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_ne!(first["data"][0]["id"], second["data"][0]["id"]);
+
+    // Retry sends a failed job again now, with a fresh attempt budget.
+    let (status, body) = send("POST", format!("/api/queue/{failed}/retry"), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["status"], "pending");
+    assert_eq!(body["data"]["attempts"], 0);
+
+    // Cancel stops a waiting job, once.
+    let (status, body) = send("POST", format!("/api/queue/{waiting}/cancel"), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["status"], "failed");
+    assert_eq!(
+        body["data"]["last_error"],
+        crate::operator::CANCELLED_REASON
+    );
+    assert_eq!(
+        send("POST", format!("/api/queue/{waiting}/cancel"), key)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        send("POST", format!("/api/queue/{}/retry", Uuid::now_v7()), key)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (status, body) = send("GET", "/api/spam/engine".to_string(), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["data"]["mode"].is_string(), "{body}");
+
+    // The mailbox list honours ?domain=.
+    let (status, body) = send("GET", format!("/api/mailboxes?domain={domain}"), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let addresses: Vec<&str> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["address"].as_str())
+        .collect();
+    assert_eq!(addresses, vec![address.as_str()]);
+
+    // Deleting the domain takes the mailbox's messages and jobs with it.
+    let (status, _) = send("DELETE", format!("/api/domains/{domain}"), key).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for id in [held, copy] {
+        assert!(
+            message::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none(),
+            "message {id} went with its domain"
+        );
+    }
+    assert!(
+        outbound_job::Entity::find_by_id(failed)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        repo::find_mailbox(&db, &elsewhere.address)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let _ = repo::delete_mailbox(&db, &elsewhere.address).await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.is_in([domain, other]))
+        .exec(&db)
+        .await;
+}

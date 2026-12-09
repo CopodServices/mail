@@ -8,5 +8,9 @@
 # avoids copying node_modules and stops Dockerfile edits from busting the
 # cargo build cache.
 /web
+# Likewise the admin panel's static client.
+/admin-web
 Dockerfile
+admin-api/Dockerfile
+admin-api/.env
 .dockerignore

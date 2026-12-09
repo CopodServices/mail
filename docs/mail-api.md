@@ -54,6 +54,20 @@ create/update responses; the webmail footer shows the meter. An inbound message
 that would push a mailbox past its quota is refused with a temporary 451 and
 stores nothing, so the sender retries later.
 
+Operator-only views (the admin service reads these):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | /api/stats | Domain, mailbox, storage, message and traffic totals, and queue counts by status |
+| GET | /api/queue | Outbound jobs, newest first, keyset-paged (?status, ?q sender, ?limit, ?cursor) |
+| POST | /api/queue/{id}/retry | Send a failed or waiting job now with a fresh attempt budget; 409 otherwise |
+| POST | /api/queue/{id}/cancel | Mark a waiting job failed ("Cancelled by the operator"); 409 otherwise |
+| GET | /api/spam/engine | The spam engine's effective configuration, read-only |
+
+`GET /api/mailboxes?domain=<name>` lists one domain's mailboxes, domain
+responses carry `created_at`, and `DELETE /api/domains/{name}` removes each
+mailbox's messages and stored objects as deleting the mailboxes would.
+
 DKIM is not part of this API: the configured relay signs outbound mail, so each
 tenant domain publishes the authentication records that provider asks for
 (typically SPF, a return-path CNAME, a DKIM CNAME and DMARC). See the Relay
