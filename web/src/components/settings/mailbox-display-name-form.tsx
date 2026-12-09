@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { createEffect, createSignal, on, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { useSelectedMailbox } from "@/components/mailbox-provider";
 import { Button } from "@/components/ui/button";
@@ -13,34 +11,44 @@ import { apiFetch } from "@/lib/api/client";
  */
 export function MailboxDisplayNameForm() {
 	const { t } = useLanguage();
-	const { selectedMailbox, setSelectedMailbox } = useSelectedMailbox();
-	const [value, setValue] = useState(selectedMailbox?.displayName ?? "");
-	const [saving, setSaving] = useState(false);
-	const [status, setStatus] = useState<"idle" | "saved" | "failed">("idle");
+	const mailbox = useSelectedMailbox();
+	const [value, setValue] = createSignal(
+		mailbox.selectedMailbox?.displayName ?? "",
+	);
+	const [saving, setSaving] = createSignal(false);
+	const [status, setStatus] = createSignal<"idle" | "saved" | "failed">("idle");
 
-	useEffect(() => {
-		setValue(selectedMailbox?.displayName ?? "");
-		setStatus("idle");
-	}, [selectedMailbox?.id, selectedMailbox?.displayName]);
+	createEffect(
+		on(
+			[
+				() => mailbox.selectedMailbox?.id,
+				() => mailbox.selectedMailbox?.displayName,
+			],
+			() => {
+				setValue(mailbox.selectedMailbox?.displayName ?? "");
+				setStatus("idle");
+			},
+		),
+	);
 
 	async function save() {
-		if (!selectedMailbox) return;
-		const displayName = value.trim() ? value.trim() : null;
+		const selected = mailbox.selectedMailbox;
+		if (!selected) return;
+		const address = selected.localPart + "@" + selected.hostname;
+		const trimmedValue = value().trim() ? value().trim() : null;
 		setSaving(true);
 		setStatus("idle");
 		try {
-			const address =
-				selectedMailbox.localPart + "@" + selectedMailbox.hostname;
 			const response = await apiFetch(
 				"/api/mailboxes/" + encodeURIComponent(address),
 				{
 					method: "PATCH",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ display_name: displayName }),
+					body: JSON.stringify({ display_name: trimmedValue }),
 				},
 			);
 			if (!response.ok) throw new Error("save failed");
-			setSelectedMailbox({ ...selectedMailbox, displayName });
+			mailbox.setSelectedMailbox({ ...selected, displayName: trimmedValue });
 			setStatus("saved");
 		} catch {
 			setStatus("failed");
@@ -49,31 +57,32 @@ export function MailboxDisplayNameForm() {
 		}
 	}
 
-	if (!selectedMailbox) return null;
-
 	return (
-		<div className="space-y-3">
-			<Input
-				value={value}
-				onChange={(event) => setValue(event.target.value)}
-				placeholder={t("settings.displayName.placeholder")}
-				maxLength={120}
-			/>
-			<div className="flex items-center gap-3">
-				<Button type="button" onClick={() => void save()} disabled={saving}>
-					{t("settings.displayName.save")}
-				</Button>
-				{status === "saved" && (
-					<span className="text-sm text-neutral-500">
-						{t("settings.displayName.saved")}
-					</span>
-				)}
-				{status === "failed" && (
-					<span className="text-sm text-red-600">
-						{t("settings.displayName.saveFailed")}
-					</span>
-				)}
+		<Show when={mailbox.selectedMailbox}>
+			<div class="space-y-3">
+				<Input
+					value={value()}
+					onInput={(event) => setValue(event.currentTarget.value)}
+					placeholder={t("settings.displayName.placeholder")}
+					maxLength={120}
+				/>
+
+				<div class="flex items-center gap-3">
+					<Button type="button" onClick={() => void save()} disabled={saving()}>
+						{t("settings.displayName.save")}
+					</Button>
+					<Show when={status() === "saved"}>
+						<span class="text-sm text-neutral-500">
+							{t("settings.displayName.saved")}
+						</span>
+					</Show>
+					<Show when={status() === "failed"}>
+						<span class="text-sm text-red-600">
+							{t("settings.displayName.saveFailed")}
+						</span>
+					</Show>
+				</div>
 			</div>
-		</div>
+		</Show>
 	);
 }

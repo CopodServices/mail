@@ -1,6 +1,6 @@
 export type ProgressiveAvatarImageProps = {
 	src: string;
 	alt: string;
-	className?: string;
+	class?: string;
 	onError?: () => void;
 };

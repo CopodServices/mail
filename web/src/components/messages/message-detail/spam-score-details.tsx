@@ -1,5 +1,3 @@
-"use client";
-
 import {
 	AlarmClock,
 	AtSign,
@@ -8,8 +6,11 @@ import {
 	Link2,
 	TriangleAlert,
 	Type,
-} from "lucide-react";
+} from "lucide-solid";
+import { For, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { useLanguage } from "@/components/language-provider";
+import type { LucideIcon } from "@/lib/icon-types";
 import { cn } from "@/lib/utils";
 import type {
 	SpamScoreDetailsProps,
@@ -49,7 +50,7 @@ const VERDICTS: Record<SpamVerdict, VerdictStyle> = {
 };
 
 /** Icons for the tag families the engine emits; anything else gets a generic shield. */
-const SIGNAL_ICONS: Array<{ match: RegExp; icon: typeof Link2 }> = [
+const SIGNAL_ICONS: Array<{ match: RegExp; icon: LucideIcon }> = [
 	{ match: /URL|LINK|SHORTENER/, icon: Link2 },
 	{ match: /IPREV|RDNS|HELO|RECEIVED|RELAY|FORGED/, icon: Globe },
 	{ match: /CLOCK|HOUR|TIME|DATE/, icon: AlarmClock },
@@ -59,7 +60,7 @@ const SIGNAL_ICONS: Array<{ match: RegExp; icon: typeof Link2 }> = [
 	{ match: /BAYES|CLASSIFIER|CONTENT|BODY|TOKEN/, icon: TriangleAlert },
 ];
 
-function iconFor(name: string): typeof Link2 {
+function iconFor(name: string): LucideIcon {
 	for (const { match, icon } of SIGNAL_ICONS) {
 		if (match.test(name)) return icon;
 	}
@@ -71,94 +72,93 @@ function iconFor(name: string): typeof Link2 {
  * a status dot, the score, the verdict, a slim gauge, and the detector tags
  * that fed the score.
  */
-export function SpamScoreDetails({
-	score,
-	verdict,
-	signals,
-}: SpamScoreDetailsProps) {
+export function SpamScoreDetails(props: SpamScoreDetailsProps) {
 	const { t } = useLanguage();
-	const tags = parseSpamSignals(signals);
-	if (score == null && tags.length === 0) return null;
-
-	const band = VERDICTS[verdict ?? "inbox"];
-	const label =
-		verdict === "spam"
+	const tags = () => parseSpamSignals(props.signals);
+	const band = () => VERDICTS[props.verdict ?? "inbox"];
+	const label = () =>
+		props.verdict === "spam"
 			? t("spam.verdict.spam")
-			: verdict === "suspicious"
+			: props.verdict === "suspicious"
 				? t("spam.verdict.suspicious")
 				: t("spam.verdict.inbox");
-	const fill = score == null ? 0 : scorePercent(score);
+	const fill = () => (props.score == null ? 0 : scorePercent(props.score));
 
 	return (
-		<div className="rounded-lg border border-neutral-200/80 bg-white/70 px-3 py-2 text-neutral-600">
-			<div className="flex items-center gap-2 text-xs">
-				<span
-					className={cn("size-2 shrink-0 rounded-full", band.dot)}
-					aria-hidden="true"
-				/>
-				<span className="min-w-0 truncate text-neutral-500">
-					{t("spam.title")}
-				</span>
-				{score != null && (
-					<span className="shrink-0 font-semibold tabular-nums text-neutral-900">
-						{score.toFixed(2)}
+		<Show when={props.score != null || tags().length > 0}>
+			<div class="rounded-lg border border-neutral-200/80 bg-white/70 px-3 py-2 text-neutral-600">
+				<div class="flex items-center gap-2 text-xs">
+					<span
+						class={cn("size-2 shrink-0 rounded-full", band().dot)}
+						aria-hidden="true"
+					/>
+					<span class="min-w-0 truncate text-neutral-500">
+						{t("spam.title")}
 					</span>
-				)}
-				<span
-					className={cn(
-						"shrink-0 rounded-full px-1.5 py-px font-medium ring-1 ring-inset",
-						band.badge,
-					)}
-				>
-					{label}
-				</span>
-				{score != null && (
-					<div
-						className="ml-auto h-1 min-w-10 flex-1 max-w-32 overflow-hidden rounded-full bg-neutral-200/70"
-						title={t("settings.spam.threshold")}
+					<Show when={props.score != null}>
+						<span class="shrink-0 font-semibold tabular-nums text-neutral-900">
+							{props.score!.toFixed(2)}
+						</span>
+					</Show>
+					<span
+						class={cn(
+							"shrink-0 rounded-full px-1.5 py-px font-medium ring-1 ring-inset",
+							band().badge,
+						)}
 					>
+						{label()}
+					</span>
+					<Show when={props.score != null}>
 						<div
-							className={cn("h-full rounded-full", band.bar)}
-							style={{ width: `${fill}%` }}
-						/>
-					</div>
-				)}
-			</div>
-
-			{tags.length > 0 && (
-				<div
-					className="mt-1.5 flex flex-wrap gap-1"
-					aria-label={t("spam.contributions")}
-				>
-					{tags.map((tag) => (
-						<SignalChip key={`${tag.name}-${tag.weight}`} signal={tag} />
-					))}
+							class="ml-auto h-1 min-w-10 flex-1 max-w-32 overflow-hidden rounded-full bg-neutral-200/70"
+							title={t("settings.spam.threshold")}
+						>
+							<div
+								class={cn("h-full rounded-full", band().bar)}
+								style={{ width: `${fill()}%` }}
+							/>
+						</div>
+					</Show>
 				</div>
-			)}
-		</div>
+
+				<Show when={tags().length > 0}>
+					<div
+						class="mt-1.5 flex flex-wrap gap-1"
+						aria-label={t("spam.contributions")}
+					>
+						<For each={tags()}>{(tag) => <SignalChip signal={tag} />}</For>
+					</div>
+				</Show>
+			</div>
+		</Show>
 	);
 }
 
 /** One detector tag as a chip, coloured by whether it pushed toward junk. */
-function SignalChip({ signal }: { signal: SpamSignal }) {
-	const Icon = iconFor(signal.name);
-	const chip = signal.positive
-		? "bg-red-50 text-red-700"
-		: "bg-emerald-50 text-emerald-700";
-	const value = `${signal.weight >= 0 ? "+" : "\u2212"}${Math.abs(signal.weight).toFixed(2)}`;
+function SignalChip(props: { signal: SpamSignal }) {
+	const chip = () =>
+		props.signal.positive
+			? "bg-red-50 text-red-700"
+			: "bg-emerald-50 text-emerald-700";
+	const value = () =>
+		`${props.signal.weight >= 0 ? "+" : "−"}${Math.abs(props.signal.weight).toFixed(2)}`;
 	return (
 		<span
-			title={`${signal.name} (${signal.weight.toFixed(2)})`}
-			className={cn(
+			title={`${props.signal.name} (${props.signal.weight.toFixed(2)})`}
+			class={cn(
 				"inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium",
-				chip,
+				chip(),
 			)}
 		>
-			<Icon className="size-2.5 shrink-0 opacity-70" aria-hidden="true" />
-			<span className="uppercase tracking-tight">
-				{signal.name.replace(/_/g, " ").toLowerCase()}
+			<Dynamic
+				component={iconFor(props.signal.name)}
+				class="size-2.5 shrink-0 opacity-70"
+				aria-hidden="true"
+			/>
+			<span class="uppercase tracking-tight">
+				{props.signal.name.replace(/_/g, " ").toLowerCase()}
 			</span>
-			<span className="tabular-nums opacity-80">{value}</span>
+			<span class="tabular-nums opacity-80">{value()}</span>
 		</span>
 	);
 }

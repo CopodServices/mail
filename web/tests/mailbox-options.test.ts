@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 
 test("a stored display name wins over the local-part fallback", async () => {
-	process.env.NEXT_PUBLIC_MAIL_API_URL = "";
+	process.env.VITE_MAIL_API_URL = "";
 	const original = globalThis.fetch;
 	globalThis.fetch = (async () =>
 		new Response(
@@ -29,7 +29,7 @@ test("a stored display name wins over the local-part fallback", async () => {
 				],
 			}),
 			{ status: 200, headers: { "content-type": "application/json" } },
-		)) as typeof fetch;
+		)) as unknown as typeof fetch;
 	try {
 		const { fetchMailboxOptions } = await import(
 			"@/components/mailbox-provider-utils"

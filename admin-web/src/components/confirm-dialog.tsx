@@ -1,6 +1,5 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { createEffect, createSignal, type JSX, on, Show } from "solid-js";
+import { useLanguage } from "@/components/language-provider";
 import { ErrorNotice } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,88 +11,85 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/api/client";
 
 /**
  * Asks before a change that cannot be undone. With `confirmText`, the admin
  * must type it (a domain name, an address) to enable the button.
  */
-export function ConfirmDialog({
-	open,
-	onOpenChange,
-	title,
-	description,
-	confirmLabel,
-	confirmText,
-	destructive = true,
-	onConfirm,
-}: {
+export function ConfirmDialog(props: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	title: string;
-	description: React.ReactNode;
+	description: JSX.Element;
 	confirmLabel: string;
 	confirmText?: string;
 	destructive?: boolean;
 	onConfirm: () => Promise<void>;
 }) {
-	const [typed, setTyped] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const { t } = useLanguage();
+	const [typed, setTyped] = createSignal("");
+	const [busy, setBusy] = createSignal(false);
+	const [error, setError] = createSignal<string | null>(null);
 
-	useEffect(() => {
-		if (open) {
-			setTyped("");
-			setError(null);
-		}
-	}, [open]);
+	createEffect(
+		on(
+			() => props.open,
+			(open) => {
+				if (open) {
+					setTyped("");
+					setError(null);
+				}
+			},
+		),
+	);
 
-	const ready =
-		!confirmText || typed.trim().toLowerCase() === confirmText.toLowerCase();
+	const ready = () =>
+		!props.confirmText ||
+		typed().trim().toLowerCase() === props.confirmText.toLowerCase();
 
 	async function confirm() {
 		setBusy(true);
 		setError(null);
 		try {
-			await onConfirm();
-			onOpenChange(false);
+			await props.onConfirm();
+			props.onOpenChange(false);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
+			setError(errorMessage(err, t));
 		} finally {
 			setBusy(false);
 		}
 	}
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
+		<Dialog open={props.open} onOpenChange={props.onOpenChange}>
 			<DialogContent>
-				<DialogTitle>{title}</DialogTitle>
-				<DialogDescription asChild>
-					<div>{description}</div>
-				</DialogDescription>
-				{confirmText ? (
-					<div className="mt-4 space-y-1.5">
-						<Label htmlFor="confirm-text">
-							Type <span className="font-mono">{confirmText}</span> to confirm
+				<DialogTitle>{props.title}</DialogTitle>
+				<DialogDescription>{props.description}</DialogDescription>
+				<Show when={props.confirmText}>
+					<div class="mt-4 space-y-1.5">
+						<Label for="confirm-text">
+							{t("confirm.typeToConfirm", { text: props.confirmText })}
 						</Label>
 						<Input
 							id="confirm-text"
-							autoComplete="off"
-							value={typed}
-							onChange={(event) => setTyped(event.target.value)}
+							autocomplete="off"
+							value={typed()}
+							onInput={(event) => setTyped(event.currentTarget.value)}
 						/>
 					</div>
-				) : null}
-				<ErrorNotice message={error} className="mt-4 mb-0" />
+				</Show>
+				<ErrorNotice message={error()} class="mt-4 mb-0" />
 				<DialogFooter>
-					<Button variant="outline" onClick={() => onOpenChange(false)}>
-						Cancel
+					<Button variant="outline" onClick={() => props.onOpenChange(false)}>
+						{t("common.cancel")}
 					</Button>
 					<Button
-						variant={destructive ? "destructive" : "default"}
-						disabled={!ready || busy}
+						variant={props.destructive === false ? "default" : "destructive"}
+						disabled={!ready() || busy()}
 						onClick={() => void confirm()}
 					>
-						{busy ? "Working…" : confirmLabel}
+						{busy() ? t("common.working") : props.confirmLabel}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

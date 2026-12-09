@@ -1,36 +1,38 @@
-"use client";
-
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createEffect, createSignal } from "solid-js";
+import { useLanguage } from "@/components/language-provider";
+import { errorMessage } from "@/lib/api/client";
 
 /**
  * Loads one thing from the admin API and keeps it with its error and a reload.
- * A load that finishes after a newer one started is dropped.
+ * Signals read synchronously by `load` (a filter, say) re-run it when they
+ * change; a load that finishes after a newer one started is dropped.
  */
-export function useResource<T>(load: () => Promise<T>, deps: unknown[] = []) {
-	const [data, setData] = useState<T | null>(null);
-	const [error, setError] = useState<string | null>(null);
-	const [loading, setLoading] = useState(true);
-	const generation = useRef(0);
+export function createLoader<T>(load: () => Promise<T>) {
+	const { t } = useLanguage();
+	const [data, setData] = createSignal<T | null>(null);
+	const [error, setError] = createSignal<string | null>(null);
+	const [loading, setLoading] = createSignal(true);
+	let generation = 0;
 
-	const reload = useCallback(async () => {
-		const current = ++generation.current;
+	async function reload() {
+		const current = ++generation;
 		setLoading(true);
 		try {
 			const value = await load();
-			if (current !== generation.current) return;
-			setData(value);
+			if (current !== generation) return;
+			setData(() => value);
 			setError(null);
 		} catch (err) {
-			if (current !== generation.current) return;
-			setError(err instanceof Error ? err.message : String(err));
+			if (current !== generation) return;
+			setError(errorMessage(err, t));
 		} finally {
-			if (current === generation.current) setLoading(false);
+			if (current === generation) setLoading(false);
 		}
-	}, deps);
+	}
 
-	useEffect(() => {
+	createEffect(() => {
 		void reload();
-	}, [reload]);
+	});
 
-	return { data, setData, error, loading, reload };
+	return { data, error, loading, reload };
 }

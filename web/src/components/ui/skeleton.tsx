@@ -1,12 +1,14 @@
+import { splitProps } from "solid-js";
 import { cn } from "@/lib/utils";
 import type { SkeletonProps } from "./skeleton-types";
 
-export function Skeleton({ className, ...props }: SkeletonProps) {
+export function Skeleton(props: SkeletonProps) {
+	const [local, rest] = splitProps(props, ["class"]);
 	return (
 		<div
 			aria-hidden="true"
-			className={cn("animate-pulse rounded-md bg-neutral-200/80", className)}
-			{...props}
+			class={cn("animate-pulse rounded-md bg-neutral-200/80", local.class)}
+			{...rest}
 		/>
 	);
 }

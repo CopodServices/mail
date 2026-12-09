@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import type { CustomFolder } from "@/components/dashboard-nav-types";
 import { fetchFolders } from "@/lib/api/endpoints";
 
@@ -8,17 +6,21 @@ import { fetchFolders } from "@/lib/api/endpoints";
 const cache = new Map<string, CustomFolder[]>();
 
 export function useMailboxFolders(
-	mailboxId: string | undefined,
-): CustomFolder[] {
-	const [fetched, setFetched] = useState<{
+	mailboxId: Accessor<string | undefined>,
+): Accessor<CustomFolder[]> {
+	const [fetched, setFetched] = createSignal<{
 		mailboxId: string;
 		folders: CustomFolder[];
 	} | null>(null);
 
-	useEffect(() => {
-		if (!mailboxId) return;
+	createEffect(() => {
+		const id = mailboxId();
+		if (!id) return;
 		let cancelled = false;
-		fetchFolders(mailboxId)
+		onCleanup(() => {
+			cancelled = true;
+		});
+		fetchFolders(id)
 			.then((items) => {
 				const folders: CustomFolder[] = items
 					.filter((item) => item.kind === "custom")
@@ -27,17 +29,16 @@ export function useMailboxFolders(
 						name: item.name,
 						color: item.color ?? "#2563eb",
 					}));
-				cache.set(mailboxId, folders);
-				if (!cancelled) setFetched({ mailboxId, folders });
+				cache.set(id, folders);
+				if (!cancelled) setFetched({ mailboxId: id, folders });
 			})
 			.catch(() => undefined);
-		return () => {
-			cancelled = true;
-		};
-	}, [mailboxId]);
+	});
 
-	if (!mailboxId) return [];
-	return fetched?.mailboxId === mailboxId
-		? fetched.folders
-		: (cache.get(mailboxId) ?? []);
+	return () => {
+		const id = mailboxId();
+		if (!id) return [];
+		const current = fetched();
+		return current?.mailboxId === id ? current.folders : (cache.get(id) ?? []);
+	};
 }

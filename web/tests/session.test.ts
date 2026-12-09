@@ -12,7 +12,7 @@ let client: Client;
 
 beforeAll(async () => {
 	// The API base is read when its module is first evaluated.
-	process.env.NEXT_PUBLIC_MAIL_API_URL = "";
+	process.env.VITE_MAIL_API_URL = "";
 	utils = await import("@/lib/api/session-utils");
 	client = await import("@/lib/api/session");
 });
@@ -69,7 +69,7 @@ describe("signIn", () => {
 				}),
 				{ status: 200, headers: { "content-type": "application/json" } },
 			);
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 
 		const mailbox = await client.signIn("a@b.test", "secret");
 		const seen = calls[0];
@@ -85,7 +85,7 @@ describe("signIn", () => {
 
 	test("maps a 401 to the invalid-credentials key", async () => {
 		globalThis.fetch = (async () =>
-			new Response("nope", { status: 401 })) as typeof fetch;
+			new Response("nope", { status: 401 })) as unknown as typeof fetch;
 		await expect(client.signIn("a@b.test", "bad")).rejects.toThrow(
 			"session.error.invalid",
 		);
@@ -93,7 +93,7 @@ describe("signIn", () => {
 
 	test("reports no session when the API answers 401", async () => {
 		globalThis.fetch = (async () =>
-			new Response("nope", { status: 401 })) as typeof fetch;
+			new Response("nope", { status: 401 })) as unknown as typeof fetch;
 		expect(await client.fetchSession()).toBeNull();
 	});
 });

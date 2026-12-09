@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+	type Accessor,
+	createComputed,
+	createEffect,
+	createMemo,
+	createSignal,
+	on,
+	onCleanup,
+	untrack,
+} from "solid-js";
 import type { Message, MessageFilterOptions, MessageFolder } from "./types";
 import {
 	clearMessageCountsCache,
@@ -13,42 +22,53 @@ const REFRESH_DEBOUNCE_MS = 150;
  * One folder's messages, paged with the API's keyset cursor. The hook keeps the
  * cursors of the pages already visited, so Previous walks back through what was
  * read and Next follows the cursor the last page returned.
+ *
+ * The arguments are accessors so the list follows the route and the filters;
+ * the result's fields are getters, read them where they are used.
  */
 export function useMessages(
-	folder: MessageFolder,
-	mailboxId?: string | null,
-	filters?: MessageFilterOptions,
-	enabled = true,
-	folderId?: string | null,
+	folder: Accessor<MessageFolder>,
+	mailboxId: Accessor<string | null | undefined>,
+	filters: Accessor<MessageFilterOptions | undefined>,
+	enabled: Accessor<boolean> = () => true,
+	folderId: Accessor<string | null | undefined> = () => undefined,
 ) {
-	const [messages, setMessages] = useState<Message[]>([]);
-	const [isLoading, setIsLoading] = useState(true);
-	const [total, setTotal] = useState(0);
-	const [limit, setLimit] = useState(filters?.limit ?? 25);
+	const [messages, setMessages] = createSignal<Message[]>([]);
+	const [isLoading, setIsLoading] = createSignal(true);
+	const [total, setTotal] = createSignal(0);
+	const [limit, setLimit] = createSignal(untrack(filters)?.limit ?? 25);
 	// The cursor each visited page was opened with; the first page has none.
-	const [cursors, setCursors] = useState<Array<string | null>>([null]);
-	const [nextCursor, setNextCursor] = useState<string | null>(null);
+	const [cursors, setCursors] = createSignal<Array<string | null>>([null]);
+	const [nextCursor, setNextCursor] = createSignal<string | null>(null);
 
 	// Anything but the cursor identifies the list: a change to it starts over.
-	const listKey = useMemo(
-		() =>
-			getMessageQueryParams(
-				folder,
-				mailboxId,
-				{ ...filters, cursor: null },
-				folderId,
-			).toString(),
-		[folder, mailboxId, folderId, filters],
+	const listKey = createMemo(() =>
+		getMessageQueryParams(
+			folder(),
+			mailboxId(),
+			{ ...filters(), cursor: null },
+			folderId(),
+		).toString(),
 	);
-	const cursor = cursors[cursors.length - 1] ?? null;
+	const cursor = () => cursors()[cursors().length - 1] ?? null;
 
-	useEffect(() => {
-		setCursors([null]);
-		setNextCursor(null);
-	}, [listKey]);
+	// A computation, not an effect: it must reset the cursors before the load
+	// below reads them, or the new list would be fetched with the old cursor.
+	createComputed(
+		on(
+			listKey,
+			() => {
+				setCursors([null]);
+				setNextCursor(null);
+			},
+			{ defer: true },
+		),
+	);
 
-	useEffect(() => {
-		if (!enabled) return;
+	createEffect(() => {
+		if (!enabled()) return;
+		listKey();
+		const currentCursor = cursor();
 		let cancelled = false;
 		let refreshTimer: number | null = null;
 		let requestNumber = 0;
@@ -56,17 +76,19 @@ export function useMessages(
 			const currentRequest = ++requestNumber;
 			if (showLoading) setIsLoading(true);
 			try {
-				const params = getMessageQueryParams(
-					folder,
-					mailboxId,
-					{ ...filters, cursor },
-					folderId,
+				const params = untrack(() =>
+					getMessageQueryParams(
+						folder(),
+						mailboxId(),
+						{ ...filters(), cursor: currentCursor },
+						folderId(),
+					),
 				);
 				const data = await fetchMessageList(params, force);
 				if (!cancelled && currentRequest === requestNumber) {
 					setMessages(data.messages ?? []);
 					setTotal(data.total ?? 0);
-					setLimit(data.limit ?? filters?.limit ?? 25);
+					setLimit(data.limit ?? untrack(filters)?.limit ?? 25);
 					setNextCursor(data.nextCursor ?? null);
 				}
 			} finally {
@@ -87,29 +109,44 @@ export function useMessages(
 		}
 		window.addEventListener("copod:messages-changed", onMessagesChanged);
 
-		return () => {
+		onCleanup(() => {
 			cancelled = true;
 			window.removeEventListener("copod:messages-changed", onMessagesChanged);
 			if (refreshTimer) window.clearTimeout(refreshTimer);
-		};
-	}, [enabled, listKey, cursor]);
-
-	const unreadCount = messages.filter(
-		(message) => message.direction === "inbound" && !message.read,
-	).length;
+		});
+	});
 
 	return {
-		messages,
-		unreadCount,
-		isLoading,
-		total,
-		limit,
+		get messages() {
+			return messages();
+		},
+		get unreadCount() {
+			return messages().filter(
+				(message) => message.direction === "inbound" && !message.read,
+			).length;
+		},
+		get isLoading() {
+			return isLoading();
+		},
+		get total() {
+			return total();
+		},
+		get limit() {
+			return limit();
+		},
 		/** Zero-based index of the page on screen, for the range label. */
-		pageIndex: cursors.length - 1,
-		hasNext: nextCursor !== null,
-		hasPrevious: cursors.length > 1,
+		get pageIndex() {
+			return cursors().length - 1;
+		},
+		get hasNext() {
+			return nextCursor() !== null;
+		},
+		get hasPrevious() {
+			return cursors().length > 1;
+		},
 		nextPage: () => {
-			if (nextCursor) setCursors((current) => [...current, nextCursor]);
+			const next = nextCursor();
+			if (next) setCursors((current) => [...current, next]);
 		},
 		previousPage: () => {
 			setCursors((current) =>

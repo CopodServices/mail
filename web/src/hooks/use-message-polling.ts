@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { hasSession, SESSION_CHANGED_EVENT } from "@/lib/api/session-utils";
 import type {
 	MessageRealtimeState,
@@ -15,27 +15,26 @@ import {
 } from "./message-realtime-utils";
 
 export function useMessagePolling(): MessageRealtimeState {
-	const [notification, setNotification] = useState<NewMessageEvent | null>(
+	const [notification, setNotification] = createSignal<NewMessageEvent | null>(
 		null,
 	);
-	const dismissNotification = useCallback(() => setNotification(null), []);
+	const dismissNotification = () => setNotification(null);
 
 	// The socket authenticates with the session cookie, so it must not open a
 	// handshake while nobody is signed in — the API answers 401 and the browser
 	// logs a failed connection on the login page. The readable CSRF cookie is
 	// set and cleared with the session, so its presence tracks a session, and
 	// sign-in/sign-out announce the change without a reload.
-	const [signedIn, setSignedIn] = useState(false);
-	useEffect(() => {
-		if (typeof window === "undefined") return;
+	const [signedIn, setSignedIn] = createSignal(false);
+	onMount(() => {
 		const sync = () => setSignedIn(hasSession());
 		sync();
 		window.addEventListener(SESSION_CHANGED_EVENT, sync);
-		return () => window.removeEventListener(SESSION_CHANGED_EVENT, sync);
-	}, []);
+		onCleanup(() => window.removeEventListener(SESSION_CHANGED_EVENT, sync));
+	});
 
-	useEffect(() => {
-		if (!signedIn) return;
+	createEffect(() => {
+		if (!signedIn()) return;
 		let socket: WebSocket | null = null;
 		let channel: BroadcastChannel | null = null;
 		let lockAbort: AbortController | null = null;
@@ -233,7 +232,7 @@ export function useMessagePolling(): MessageRealtimeState {
 		startFallbackRefresh();
 		requestLeadership();
 
-		return () => {
+		onCleanup(() => {
 			stopped = true;
 			window.removeEventListener(
 				"copod:messages-changed",
@@ -255,14 +254,16 @@ export function useMessagePolling(): MessageRealtimeState {
 				socket.onclose = null;
 				socket.close(1000, "Client closed");
 			}
-		};
-	}, [signedIn]);
+		});
+	});
 
-	useEffect(() => {
-		if (!notification) return;
-		const timer = window.setTimeout(() => setNotification(null), 8_000);
-		return () => window.clearTimeout(timer);
-	}, [notification]);
+	createEffect(
+		on(notification, (current) => {
+			if (!current) return;
+			const timer = window.setTimeout(() => setNotification(null), 8_000);
+			onCleanup(() => window.clearTimeout(timer));
+		}),
+	);
 
 	return { notification, dismissNotification };
 }

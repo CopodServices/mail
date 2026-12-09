@@ -1,24 +1,23 @@
-import * as React from "react";
+import { splitProps } from "solid-js";
 import { cn } from "@/lib/utils";
 import type { SelectProps } from "./select-types";
 
-export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
-	({ className, containerClassName, ...props }, ref) => (
+export function Select(props: SelectProps) {
+	const [local, rest] = splitProps(props, ["class", "containerClass"]);
+	return (
 		<span
-			className={cn(
+			class={cn(
 				"rounded-lg border border-neutral-200 px-2 inline-flex",
-				containerClassName,
+				local.containerClass,
 			)}
 		>
 			<select
-				className={cn(
+				class={cn(
 					"flex w-full rounded-md bg-transparent focus-visible:border-blue-600 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-					className,
+					local.class,
 				)}
-				ref={ref}
-				{...props}
+				{...rest}
 			/>
 		</span>
-	),
-);
-Select.displayName = "Select";
+	);
+}

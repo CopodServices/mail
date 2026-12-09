@@ -1,15 +1,16 @@
-import type { ReactNode } from "react";
+import type { JSX } from "solid-js";
 
 type ReorderableItem = {
 	id: string;
-	node: ReactNode;
+	/** Renders the row. A function, because the row can be drawn twice (in place and as the drag ghost). */
+	render: () => JSX.Element;
 };
 
 type ReorderableListSpec = {
 	id: string;
 	items: ReorderableItem[];
 	/** Row rendered above this list (e.g. a "More..." toggle). Dropping on it moves items between this list and the previous one. */
-	before?: ReactNode;
+	before?: JSX.Element;
 	/** Items stay in the layout but are not rendered (a collapsed section). */
 	hidden?: boolean;
 	/** Narrows the ordered ids down to the ones to render. */

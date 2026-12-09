@@ -1,10 +1,8 @@
-"use client";
-
-import { useEffect, useRef } from "react";
+import { type Accessor, createEffect, onCleanup } from "solid-js";
 import type { ShortcutDefinition } from "./types";
 
 interface UseHotkeysOptions {
-	enabled?: boolean;
+	enabled?: Accessor<boolean>;
 }
 
 function isTypingInInput(target: EventTarget | null): boolean {
@@ -50,19 +48,14 @@ function matchModifiers(
 }
 
 export function useHotkeys(
-	shortcuts: ShortcutDefinition[],
-	options: UseHotkeysOptions = { enabled: true },
+	shortcuts: Accessor<ShortcutDefinition[]>,
+	options: UseHotkeysOptions = {},
 ) {
-	const sequenceBufferRef = useRef<string[]>([]);
-	const sequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const shortcutsRef = useRef<ShortcutDefinition[]>(shortcuts);
+	let sequenceBuffer: string[] = [];
+	let sequenceTimer: ReturnType<typeof setTimeout> | null = null;
 
-	useEffect(() => {
-		shortcutsRef.current = shortcuts;
-	}, [shortcuts]);
-
-	useEffect(() => {
-		if (options.enabled === false) return;
+	createEffect(() => {
+		if (options.enabled && !options.enabled()) return;
 
 		const handleKeyDown = (e: KeyboardEvent) => {
 			const isInput = isTypingInInput(e.target);
@@ -70,7 +63,7 @@ export function useHotkeys(
 
 			// Always allow Cmd+K / Ctrl+K
 			if ((e.metaKey || e.ctrlKey) && key === "k") {
-				const cmdK = shortcutsRef.current.find(
+				const cmdK = shortcuts().find(
 					(s) =>
 						s.key.toLowerCase() === "k" &&
 						(s.modifiers?.includes("meta") || s.modifiers?.includes("ctrl")),
@@ -84,7 +77,7 @@ export function useHotkeys(
 
 			if (isInput) {
 				if (e.key === "Escape") {
-					const esc = shortcutsRef.current.find(
+					const esc = shortcuts().find(
 						(s) =>
 							s.key.toLowerCase() === "escape" || s.key.toLowerCase() === "esc",
 					);
@@ -94,29 +87,29 @@ export function useHotkeys(
 			}
 
 			// Handle sequence buffer
-			sequenceBufferRef.current.push(key);
+			sequenceBuffer.push(key);
 
-			if (sequenceTimerRef.current) {
-				clearTimeout(sequenceTimerRef.current);
+			if (sequenceTimer) {
+				clearTimeout(sequenceTimer);
 			}
 
-			sequenceTimerRef.current = setTimeout(() => {
-				sequenceBufferRef.current = [];
+			sequenceTimer = setTimeout(() => {
+				sequenceBuffer = [];
 			}, 800);
 
-			const currentSequence = sequenceBufferRef.current.join(" ");
-			const sequenceMatch = shortcutsRef.current.find(
+			const currentSequence = sequenceBuffer.join(" ");
+			const sequenceMatch = shortcuts().find(
 				(s) => s.key.toLowerCase() === currentSequence,
 			);
 
 			if (sequenceMatch) {
 				e.preventDefault();
-				sequenceBufferRef.current = [];
+				sequenceBuffer = [];
 				sequenceMatch.action();
 				return;
 			}
 
-			const singleMatch = shortcutsRef.current.find((s) => {
+			const singleMatch = shortcuts().find((s) => {
 				if (s.key === "?" && e.key === "?") return true;
 				if (s.key === "/" && e.key === "/") return true;
 				if (s.key === "#" && e.key === "#") return true;
@@ -127,17 +120,17 @@ export function useHotkeys(
 
 			if (singleMatch) {
 				e.preventDefault();
-				sequenceBufferRef.current = [];
+				sequenceBuffer = [];
 				singleMatch.action();
 			}
 		};
 
 		window.addEventListener("keydown", handleKeyDown);
-		return () => {
+		onCleanup(() => {
 			window.removeEventListener("keydown", handleKeyDown);
-			if (sequenceTimerRef.current) {
-				clearTimeout(sequenceTimerRef.current);
+			if (sequenceTimer) {
+				clearTimeout(sequenceTimer);
 			}
-		};
-	}, [options.enabled]);
+		});
+	});
 }

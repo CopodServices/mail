@@ -39,10 +39,12 @@ test("quotaPercent", () => {
 	expect(quotaPercent(5, 0)).toBeNull();
 });
 
-test("formatRelative", () => {
+test("formatRelative follows the language", () => {
 	const now = Date.parse("2026-12-09T12:00:00Z");
-	expect(formatRelative("2026-12-09T11:55:00Z", now)).toBe("5 min ago");
-	expect(formatRelative("2026-12-09T14:00:00Z", now)).toBe("in 2 h");
+	expect(formatRelative("2026-12-09T11:55:00Z", now, "en")).toBe("5 min. ago");
+	expect(formatRelative("2026-12-09T14:00:00Z", now, "en")).toBe("in 2 hr.");
+	expect(formatRelative("2026-12-09T11:59:50Z", now, "en")).toBe("now");
+	expect(formatRelative("2026-12-09T11:55:00Z", now, "id")).toContain("5 mnt");
 	expect(formatRelative(null, now)).toBe("—");
 });
 

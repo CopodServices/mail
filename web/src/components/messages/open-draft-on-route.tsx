@@ -1,17 +1,20 @@
-"use client";
-
-import { useEffect, useRef } from "react";
+import { createEffect, on } from "solid-js";
 import { useCompose } from "@/components/compose/compose-context";
 
-export function OpenDraftOnRoute({ draftId }: { draftId: string }) {
-	const { openDraftComposer } = useCompose();
-	const openedDraftRef = useRef<string | null>(null);
+export function OpenDraftOnRoute(props: { draftId: string }) {
+	const compose = useCompose();
+	let opened: string | null = null;
 
-	useEffect(() => {
-		if (openedDraftRef.current === draftId) return;
-		openedDraftRef.current = draftId;
-		openDraftComposer(draftId);
-	}, [draftId, openDraftComposer]);
+	createEffect(
+		on(
+			() => props.draftId,
+			(draftId) => {
+				if (opened === draftId) return;
+				opened = draftId;
+				compose.openDraftComposer(draftId);
+			},
+		),
+	);
 
 	return null;
 }

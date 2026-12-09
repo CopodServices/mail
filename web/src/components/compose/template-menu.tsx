@@ -1,21 +1,20 @@
-"use client";
-
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronRight, FileText, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { DropdownMenu } from "@kobalte/core/dropdown-menu";
+import { ChevronRight, FileText, Plus, Trash2 } from "lucide-solid";
+import { createSignal, For, onMount, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { apiFetch } from "@/lib/api/client";
 import { textToHtml } from "./rich-text-utils";
 import type { ComposeTemplate, TemplateMenuProps } from "./template-types";
 
 const itemClass =
-	"flex cursor-pointer items-center rounded-md px-3 py-2 outline-none hover:bg-neutral-100 focus:bg-neutral-100";
+	"flex cursor-pointer items-center rounded-md px-3 py-2 outline-none hover:bg-neutral-100 focus:bg-neutral-100 data-[highlighted]:bg-neutral-100";
 
-export function TemplateMenu({ onApply, onNew }: TemplateMenuProps) {
+/** Must be rendered inside a Kobalte `DropdownMenu.Content`. */
+export function TemplateMenu(props: TemplateMenuProps) {
 	const { t } = useLanguage();
-	const [templates, setTemplates] = useState<ComposeTemplate[]>([]);
+	const [templates, setTemplates] = createSignal<ComposeTemplate[]>([]);
 
-	useEffect(() => {
+	onMount(() => {
 		void apiFetch("/api/templates", { cache: "no-store" })
 			.then(async (response) => {
 				if (!response.ok) return;
@@ -37,7 +36,7 @@ export function TemplateMenu({ onApply, onNew }: TemplateMenuProps) {
 				);
 			})
 			.catch(() => {});
-	}, []);
+	});
 	async function remove(id: string) {
 		const response = await apiFetch(`/api/templates/${id}`, {
 			method: "DELETE",
@@ -49,63 +48,62 @@ export function TemplateMenu({ onApply, onNew }: TemplateMenuProps) {
 	}
 
 	return (
-		<DropdownMenu.Sub>
+		<DropdownMenu.Sub gutter={4}>
 			<DropdownMenu.SubTrigger
-				className={`${itemClass} justify-between data-[state=open]:bg-neutral-100`}
+				class={`${itemClass} w-full justify-between data-[expanded]:bg-neutral-100`}
 			>
-				<span className="flex items-center">
-					<FileText className="mr-2 h-4 w-4" />
+				<span class="flex items-center">
+					<FileText class="mr-2 h-4 w-4" />
 					{t("template.menu")}
 				</span>
-				<ChevronRight className="ml-4 h-4 w-4 text-neutral-400" />
+				<ChevronRight class="ml-4 h-4 w-4 text-neutral-400" />
 			</DropdownMenu.SubTrigger>
 			<DropdownMenu.Portal>
-				<DropdownMenu.SubContent
-					sideOffset={4}
-					className="z-50 flex max-h-80 w-64 flex-col rounded-lg border border-neutral-200 bg-white p-1 text-sm shadow-lg"
-				>
-					<div className="min-h-0 flex-1 overflow-y-auto">
-						{templates.length === 0 && (
-							<p className="px-3 py-2 text-xs text-neutral-400">
+				<DropdownMenu.SubContent class="z-50 flex max-h-80 w-64 flex-col rounded-lg border border-neutral-200 bg-white p-1 text-sm shadow-lg">
+					<div class="min-h-0 flex-1 overflow-y-auto">
+						<Show when={templates().length === 0}>
+							<p class="px-3 py-2 text-xs text-neutral-400">
 								{t("template.none")}
 							</p>
-						)}
-						{templates.map((template) => (
-							<DropdownMenu.Item
-								key={template.id}
-								onSelect={() =>
-									onApply({
-										title: template.subject ?? "",
-										html:
-											template.htmlBody ?? textToHtml(template.textBody ?? ""),
-									})
-								}
-								className={`${itemClass} group justify-between gap-2`}
-							>
-								<span className="whitespace-normal break-words">
-									{template.subject || t("template.untitled")}
-								</span>
-								<button
-									type="button"
-									aria-label={t("template.delete")}
-									onPointerDown={(event) => event.stopPropagation()}
-									onClick={(event) => {
-										event.stopPropagation();
-										void remove(template.id);
-									}}
-									className="shrink-0 rounded p-1 text-neutral-400 opacity-0 hover:text-red-600 group-hover:opacity-100 group-focus:opacity-100"
+						</Show>
+						<For each={templates()}>
+							{(template) => (
+								<DropdownMenu.Item
+									onSelect={() =>
+										props.onApply({
+											title: template.subject ?? "",
+											html:
+												template.htmlBody ??
+												textToHtml(template.textBody ?? ""),
+										})
+									}
+									class={`${itemClass} group justify-between gap-2`}
 								>
-									<Trash2 className="h-3.5 w-3.5" />
-								</button>
-							</DropdownMenu.Item>
-						))}
+									<span class="whitespace-normal break-words">
+										{template.subject || t("template.untitled")}
+									</span>
+									<button
+										type="button"
+										aria-label={t("template.delete")}
+										onPointerDown={(event) => event.stopPropagation()}
+										onClick={(event) => {
+											event.stopPropagation();
+											void remove(template.id);
+										}}
+										class="shrink-0 rounded p-1 text-neutral-400 opacity-0 hover:text-red-600 group-hover:opacity-100 group-focus:opacity-100"
+									>
+										<Trash2 class="h-3.5 w-3.5" />
+									</button>
+								</DropdownMenu.Item>
+							)}
+						</For>
 					</div>
-					<DropdownMenu.Separator className="my-1 h-px bg-neutral-100" />
+					<DropdownMenu.Separator class="my-1 h-px bg-neutral-100" />
 					<DropdownMenu.Item
-						onSelect={onNew}
-						className={`${itemClass} text-blue-600`}
+						onSelect={props.onNew}
+						class={`${itemClass} text-blue-600`}
 					>
-						<Plus className="mr-2 h-4 w-4" />
+						<Plus class="mr-2 h-4 w-4" />
 						{t("template.new")}
 					</DropdownMenu.Item>
 				</DropdownMenu.SubContent>

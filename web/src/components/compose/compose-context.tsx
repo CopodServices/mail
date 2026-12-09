@@ -1,17 +1,20 @@
-"use client";
+import {
+	createContext,
+	createSignal,
+	type ParentProps,
+	useContext,
+} from "solid-js";
 
-import type { ReactNode } from "react";
-import { createContext, useContext, useState } from "react";
-
+/** The fields are getters: read them where they are used so they stay reactive. */
 type ComposeContextValue = {
-	open: boolean;
-	draftId: string | null;
+	readonly open: boolean;
+	readonly draftId: string | null;
 	openComposer: () => void;
 	openDraftComposer: (draftId: string) => void;
 	closeComposer: () => void;
 };
 
-const ComposeContext = createContext<ComposeContextValue | null>(null);
+const ComposeContext = createContext<ComposeContextValue>();
 
 export function useCompose() {
 	const ctx = useContext(ComposeContext);
@@ -19,15 +22,19 @@ export function useCompose() {
 	return ctx;
 }
 
-export function ComposeProvider({ children }: { children: ReactNode }) {
-	const [open, setOpen] = useState(false);
-	const [draftId, setDraftId] = useState<string | null>(null);
+export function ComposeProvider(props: ParentProps) {
+	const [open, setOpen] = createSignal(false);
+	const [draftId, setDraftId] = createSignal<string | null>(null);
 
 	return (
 		<ComposeContext.Provider
 			value={{
-				open,
-				draftId,
+				get open() {
+					return open();
+				},
+				get draftId() {
+					return draftId();
+				},
 				openComposer: () => {
 					setDraftId(null);
 					setOpen(true);
@@ -42,7 +49,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
 				},
 			}}
 		>
-			{children}
+			{props.children}
 		</ComposeContext.Provider>
 	);
 }

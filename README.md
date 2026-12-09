@@ -330,7 +330,7 @@ on main, next to the API image `ghcr.io/copodservices/mail`.
 
     make web-install       # or: cd web && bun install
     make web-dev           # http://localhost:3002
-    make web-build         # static export into web/out
+    make web-build         # static build into web/.output/public
     make web-test          # bun test (set MAIL_API_URL for the contract suite)
     docker build -t copod-mail-web web
     make web-up            # docker compose up -d --build web (http://localhost:3002)
@@ -348,7 +348,7 @@ the webmail:
   (cookies `cpod_admin_*`, signed with `ADMIN_SESSION_SECRET`). It reads and
   changes mail only through the mail HTTP API, with the operator `API_KEY`
   (`MAIL_API_KEY`) that only this service holds; the browser never sees it.
-- admin-web/ is a static, client-rendered bundle served by nginx (port 3003),
+- admin-web/ is a static, client-rendered SolidStart site served by nginx (port 3003),
   which proxies /api/* to admin-api. Pages: overview, domains, mailboxes (quota,
   forwarding, password reset), the outbound queue (retry, cancel), spam filter
   settings (read-only), the audit log and admin accounts.

@@ -1,6 +1,5 @@
-import type { MouseEvent } from "react";
-
 export type MessageNavigationState = {
-	progress: number | null;
-	onNavigate(event: MouseEvent<HTMLAnchorElement>, markRead?: boolean): void;
+	/** Reactive: read where used. */
+	readonly progress: number | null;
+	onNavigate(event: MouseEvent, markRead?: boolean): void;
 };

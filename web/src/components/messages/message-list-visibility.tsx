@@ -1,8 +1,7 @@
-"use client";
-
-import { createContext, useContext } from "react";
+import { createContext, useContext } from "solid-js";
 import type { MessageListVisibility } from "./types";
 
+/** The fields are getters: read them where they are used so they stay reactive. */
 export const MessageListVisibilityContext =
 	createContext<MessageListVisibility>({
 		visible: true,

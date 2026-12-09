@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -10,13 +8,13 @@ import {
 
 export function BrowserNotificationSettings() {
 	const { t } = useLanguage();
-	const [permission, setPermission] = useState<
+	const [permission, setPermission] = createSignal<
 		NotificationPermission | "unsupported"
 	>("unsupported");
-	const [enabled, setEnabled] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [enabled, setEnabled] = createSignal(false);
+	const [error, setError] = createSignal<string | null>(null);
 
-	useEffect(() => {
+	onMount(() => {
 		const refresh = () => {
 			setPermission(
 				typeof Notification === "undefined"
@@ -28,26 +26,26 @@ export function BrowserNotificationSettings() {
 		refresh();
 		window.addEventListener("focus", refresh);
 		window.addEventListener("storage", refresh);
-		return () => {
+		onCleanup(() => {
 			window.removeEventListener("focus", refresh);
 			window.removeEventListener("storage", refresh);
-		};
-	}, []);
+		});
+	});
 
 	return (
 		<div>
-			<label className="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
-				<span className="flex-1">
-					<span className="block text-sm font-medium text-neutral-900">
+			<label class="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
+				<span class="flex-1">
+					<span class="block text-sm font-medium text-neutral-900">
 						{t("settings.notifications.title")}
 					</span>
-					<span className="mt-1 block text-sm text-neutral-500">
+					<span class="mt-1 block text-sm text-neutral-500">
 						{t("settings.notifications.description")}
 					</span>
 				</span>
 				<Switch
-					checked={permission === "granted" && enabled}
-					disabled={permission === "unsupported" || permission === "denied"}
+					checked={permission() === "granted" && enabled()}
+					disabled={permission() === "unsupported" || permission() === "denied"}
 					onCheckedChange={(nextEnabled) => {
 						setError(null);
 						if (!nextEnabled) {
@@ -61,9 +59,10 @@ export function BrowserNotificationSettings() {
 						}
 						void (async () => {
 							try {
+								const current = permission();
 								const nextPermission =
-									permission === "granted"
-										? permission
+									current === "granted"
+										? current
 										: await Notification.requestPermission();
 								setPermission(nextPermission);
 								if (nextPermission !== "granted") return;
@@ -77,17 +76,19 @@ export function BrowserNotificationSettings() {
 					aria-label={t("settings.notifications.enable")}
 				/>
 			</label>
-			{permission === "denied" && (
-				<p className="mt-2 px-4 text-sm text-neutral-500">
+			<Show when={permission() === "denied"}>
+				<p class="mt-2 px-4 text-sm text-neutral-500">
 					{t("settings.notifications.blocked")}
 				</p>
-			)}
-			{permission === "unsupported" && (
-				<p className="mt-2 px-4 text-sm text-neutral-500">
+			</Show>
+			<Show when={permission() === "unsupported"}>
+				<p class="mt-2 px-4 text-sm text-neutral-500">
 					{t("settings.notifications.unavailable")}
 				</p>
-			)}
-			{error && <p className="mt-2 px-4 text-sm text-red-600">{error}</p>}
+			</Show>
+			<Show when={error()}>
+				<p class="mt-2 px-4 text-sm text-red-600">{error()}</p>
+			</Show>
 		</div>
 	);
 }

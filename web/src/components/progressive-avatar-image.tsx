@@ -1,33 +1,35 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import type { ProgressiveAvatarImageProps } from "./progressive-avatar-image-types";
 import { getAvatarPreviewUrl } from "./progressive-avatar-image-utils";
 
-export function ProgressiveAvatarImage({
-	src,
-	alt,
-	className,
-	onError,
-}: ProgressiveAvatarImageProps) {
-	const [previewReadyFor, setPreviewReadyFor] = useState<string | null>(null);
-	const [previewFailedFor, setPreviewFailedFor] = useState<string | null>(null);
-	const [fullReadyFor, setFullReadyFor] = useState<string | null>(null);
-	const [failedFor, setFailedFor] = useState<string | null>(null);
-	const imageRef = useRef<HTMLImageElement>(null);
-	const onErrorRef = useRef(onError);
-	onErrorRef.current = onError;
-	const showFull = previewFailedFor === src || fullReadyFor === src;
+export function ProgressiveAvatarImage(props: ProgressiveAvatarImageProps) {
+	const [previewReadyFor, setPreviewReadyFor] = createSignal<string | null>(
+		null,
+	);
+	const [previewFailedFor, setPreviewFailedFor] = createSignal<string | null>(
+		null,
+	);
+	const [fullReadyFor, setFullReadyFor] = createSignal<string | null>(null);
+	const [failedFor, setFailedFor] = createSignal<string | null>(null);
+	let imageRef: HTMLImageElement | undefined;
+	const showFull = () =>
+		previewFailedFor() === props.src || fullReadyFor() === props.src;
 
-	useEffect(() => {
-		const image = imageRef.current;
-		if (!image?.complete) return;
-		if (image.naturalWidth > 0) setPreviewReadyFor(src);
-		else setPreviewFailedFor(src);
-	}, [src]);
+	createEffect(
+		on(
+			() => props.src,
+			(src) => {
+				const image = imageRef;
+				if (!image?.complete) return;
+				if (image.naturalWidth > 0) setPreviewReadyFor(src);
+				else setPreviewFailedFor(src);
+			},
+		),
+	);
 
-	useEffect(() => {
-		if (previewReadyFor !== src) return;
+	createEffect(() => {
+		const src = props.src;
+		if (previewReadyFor() !== src) return;
 		let cancelled = false;
 		const image = new Image();
 		image.onload = () => {
@@ -36,38 +38,37 @@ export function ProgressiveAvatarImage({
 		image.onerror = () => {
 			if (!cancelled) {
 				setFailedFor(src);
-				onErrorRef.current?.();
+				props.onError?.();
 			}
 		};
 		image.src = src;
-		return () => {
+		onCleanup(() => {
 			cancelled = true;
 			image.onload = null;
 			image.onerror = null;
-		};
-	}, [previewReadyFor, src]);
-
-	if (failedFor === src) return null;
+		});
+	});
 
 	return (
-		// eslint-disable-next-line @next/next/no-img-element
-		<img
-			ref={imageRef}
-			src={showFull ? src : getAvatarPreviewUrl(src)}
-			alt={alt}
-			className={className}
-			style={showFull ? undefined : { filter: "blur(4px)" }}
-			onLoad={() => {
-				if (!showFull) setPreviewReadyFor(src);
-			}}
-			onError={() => {
-				if (showFull) {
-					setFailedFor(src);
-					onErrorRef.current?.();
-				} else {
-					setPreviewFailedFor(src);
-				}
-			}}
-		/>
+		<Show when={failedFor() !== props.src}>
+			<img
+				ref={imageRef}
+				src={showFull() ? props.src : getAvatarPreviewUrl(props.src)}
+				alt={props.alt}
+				class={props.class}
+				style={showFull() ? undefined : { filter: "blur(4px)" }}
+				onLoad={() => {
+					if (!showFull()) setPreviewReadyFor(props.src);
+				}}
+				onError={() => {
+					if (showFull()) {
+						setFailedFor(props.src);
+						props.onError?.();
+					} else {
+						setPreviewFailedFor(props.src);
+					}
+				}}
+			/>
+		</Show>
 	);
 }

@@ -1,4 +1,4 @@
-import type * as React from "react";
+import { type JSX, splitProps } from "solid-js";
 import { cn } from "@/lib/utils";
 
 const tones = {
@@ -11,19 +11,18 @@ const tones = {
 
 export type Tone = keyof typeof tones;
 
-export function Badge({
-	tone = "neutral",
-	className,
-	...props
-}: React.HTMLAttributes<HTMLSpanElement> & { tone?: Tone }) {
+export function Badge(
+	props: JSX.HTMLAttributes<HTMLSpanElement> & { tone?: Tone },
+) {
+	const [local, rest] = splitProps(props, ["tone", "class"]);
 	return (
 		<span
-			className={cn(
+			class={cn(
 				"inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ring-transparent",
-				tones[tone],
-				className,
+				tones[local.tone ?? "neutral"],
+				local.class,
 			)}
-			{...props}
+			{...rest}
 		/>
 	);
 }

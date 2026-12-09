@@ -7,7 +7,15 @@
 	},
 	"files": {
 		"ignoreUnknown": true,
-		"includes": ["**", "!node_modules", "!.next", "!out", "!dist", "!build"]
+		"includes": [
+			"**",
+			"!node_modules",
+			"!.output",
+			"!.nitro",
+			"!.vinxi",
+			"!dist",
+			"!build"
+		]
 	},
 	"formatter": {
 		"enabled": true,
@@ -68,10 +76,6 @@
 				"noImportantStyles": "off"
 			},
 			"nursery": {}
-		},
-		"domains": {
-			"next": "recommended",
-			"react": "recommended"
 		}
 	},
 	"assist": {

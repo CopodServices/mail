@@ -1,8 +1,14 @@
-"use client";
-
 import clsx from "clsx";
-import { Cloud, ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Cloud, ExternalLink } from "lucide-solid";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	on,
+	onCleanup,
+	Show,
+} from "solid-js";
 import { ContactAvatar } from "@/components/contacts/contact-avatar";
 import { ContactDetailsTrigger } from "@/components/contacts/contact-details";
 import { useLanguage } from "@/components/language-provider";
@@ -25,7 +31,6 @@ import { ThreadMessageActions } from "@/components/messages/thread-message-actio
 import { useLatestMessagesFirst } from "@/components/messages/use-latest-messages-first";
 import { useMessageThread } from "@/components/messages/use-message-thread";
 import { useShowFullRecipientAddresses } from "@/components/messages/use-show-full-recipient-addresses";
-import { usePageLoading } from "@/components/page-loading";
 import { MessageDetailSkeleton } from "@/components/page-skeletons";
 import { PreviousMessage } from "@/components/previous-message";
 import { splitEmailAddressList } from "@/lib/email/address";
@@ -44,29 +49,35 @@ import {
 	resolveInlineAttachmentUrls,
 } from "./utils";
 
-export function MessageDetailView({ messageId }: { messageId: string }) {
+export function MessageDetailView(props: { messageId: string }) {
 	const { t } = useLanguage();
-	const { selectedMailbox, mailboxes } = useSelectedMailbox();
-	const [data, setData] = useState<MessageDetailResponse | null>(null);
-	const [loading, setLoading] = useState(true);
+	const mailbox = useSelectedMailbox();
+	const [data, setData] = createSignal<MessageDetailResponse | null>(null);
+	const [loading, setLoading] = createSignal(true);
 	const [previewAttachment, setPreviewAttachment] =
-		useState<MessageAttachment | null>(null);
-	const [threadExpanded, setThreadExpanded] = useState(false);
+		createSignal<MessageAttachment | null>(null);
+	const [threadExpanded, setThreadExpanded] = createSignal(false);
 	const [latestMessagesFirst] = useLatestMessagesFirst();
 	const { enabled: showFullRecipientAddresses } =
 		useShowFullRecipientAddresses();
-	const { visible: messageListVisible } = useMessageListVisibility();
-	usePageLoading(loading);
-	const thread = useMessageThread(messageId, data?.message?.threadId);
+	const list = useMessageListVisibility();
+	const thread = useMessageThread(
+		() => props.messageId,
+		() => data()?.message?.threadId,
+	);
 	const assistantVisible = false;
-	const isAnyPanelVisible = messageListVisible || assistantVisible;
+	const isAnyPanelVisible = () => list.visible || assistantVisible;
 	const { scrollRef, scrolled, handleScroll } = useMessageContentScroll(
-		messageId,
+		() => props.messageId,
 		loading,
 	);
 
-	useEffect(() => {
+	createEffect(() => {
+		const messageId = props.messageId;
 		let cancelled = false;
+		onCleanup(() => {
+			cancelled = true;
+		});
 
 		async function loadMessage() {
 			const cachedData = getCachedMessageDetailForDisplay(messageId);
@@ -94,340 +105,384 @@ export function MessageDetailView({ messageId }: { messageId: string }) {
 		}
 
 		void loadMessage();
-		return () => {
-			cancelled = true;
+	});
+
+	createEffect(
+		on(
+			() => props.messageId,
+			() => setThreadExpanded(false),
+		),
+	);
+
+	// Everything derived from a loaded message, computed once per load.
+	const view = createMemo(() => {
+		const current = data();
+		if (!current?.message) return null;
+		const { message, body, attachments = [], scheduledAt } = current;
+		const currentThreadMessage = {
+			...message,
+			textBody: body?.textBody ?? null,
+			htmlBody: body?.htmlBody ?? null,
+			attachments,
 		};
-	}, [messageId]);
-
-	useEffect(() => {
-		setThreadExpanded(false);
-	}, [messageId]);
-
-	if (loading) {
-		return <MessageDetailSkeleton />;
-	}
-
-	if (!data?.message) {
-		return (
-			<p className="px-6 py-4 text-sm text-neutral-500">
-				{data?.error ?? t("message.notFound")}
-			</p>
+		const messageMailbox =
+			mailbox.mailboxes.find((item) => item.id === message.mailboxId) ??
+			mailbox.selectedMailbox;
+		const currentAccountName =
+			messageMailbox?.displayName ?? messageMailbox?.localPart;
+		const { fromName, fromAddress } = getMessageHeaderParties(
+			message,
+			currentAccountName,
 		);
-	}
+		const ownAddresses = messageMailbox
+			? messageMailbox.senderAddresses?.length
+				? messageMailbox.senderAddresses
+				: [`${messageMailbox.localPart}@${messageMailbox.hostname}`]
+			: [];
+		const ownAddress = getOwnAddressForMessage(message, ownAddresses);
+		const bodyDisplay = getMessageBodyDisplay(
+			body?.textBody,
+			body?.htmlBody,
+			message.snippet,
+			ownAddress,
+		);
+		return {
+			data: current,
+			message,
+			body,
+			attachments,
+			scheduledAt,
+			currentThreadMessage,
+			currentAccountName,
+			fromName,
+			fromAddress,
+			ownAddresses,
+			ownAddress,
+			toEntries: splitEmailAddressList(message.toAddr),
+			ccEntries: splitEmailAddressList(message.ccAddr),
+			bccEntries: splitEmailAddressList(message.bccAddr),
+			bodyDisplay,
+			htmlBody: resolveInlineAttachmentUrls(
+				bodyDisplay.htmlBody,
+				message.id,
+				attachments,
+			),
+			quotedHtml: resolveInlineAttachmentUrls(
+				bodyDisplay.quotedHtml,
+				message.id,
+				attachments,
+			),
+			cloudAttachmentResult: extractCloudAttachments(bodyDisplay.latestContent),
+		};
+	});
 
-	const { message, body, attachments = [], scheduledAt } = data;
-	const currentThreadMessage = {
-		...message,
-		textBody: body?.textBody ?? null,
-		htmlBody: body?.htmlBody ?? null,
-		attachments,
-	};
-	const messageMailbox =
-		mailboxes.find((mailbox) => mailbox.id === message.mailboxId) ??
-		selectedMailbox;
-	const currentAccountName =
-		messageMailbox?.displayName ?? messageMailbox?.localPart;
-	const { fromName, fromAddress } = getMessageHeaderParties(
-		message,
-		currentAccountName,
-	);
-	const ownAddresses = messageMailbox
-		? messageMailbox.senderAddresses?.length
-			? messageMailbox.senderAddresses
-			: [`${messageMailbox.localPart}@${messageMailbox.hostname}`]
-		: [];
-	const ownAddress = getOwnAddressForMessage(message, ownAddresses);
-	const toEntries = splitEmailAddressList(message.toAddr);
-	const ccEntries = splitEmailAddressList(message.ccAddr);
-	const bccEntries = splitEmailAddressList(message.bccAddr);
-	const bodyDisplay = getMessageBodyDisplay(
-		body?.textBody,
-		body?.htmlBody,
-		message.snippet,
-		ownAddress,
-	);
-	const htmlBody = resolveInlineAttachmentUrls(
-		bodyDisplay.htmlBody,
-		message.id,
-		attachments,
-	);
-	const quotedHtml = resolveInlineAttachmentUrls(
-		bodyDisplay.quotedHtml,
-		message.id,
-		attachments,
-	);
-	const cloudAttachmentResult = extractCloudAttachments(
-		bodyDisplay.latestContent,
-	);
+	const threadProps = (position: "before" | "after") => ({
+		get currentMessageId() {
+			return view()!.message.id;
+		},
+		position,
+		get messages() {
+			return thread.messages;
+		},
+		get mailboxId() {
+			return view()!.message.mailboxId;
+		},
+		get currentAccountName() {
+			return view()!.currentAccountName;
+		},
+		get ownAddress() {
+			return view()!.ownAddress;
+		},
+		get ownAddresses() {
+			return view()!.ownAddresses;
+		},
+		get latestMessagesFirst() {
+			return latestMessagesFirst();
+		},
+		get showFullRecipientAddresses() {
+			return showFullRecipientAddresses();
+		},
+		get expandedAll() {
+			return threadExpanded();
+		},
+		onExpandedAllChange: setThreadExpanded,
+	});
+
+	const recipientStyle = () =>
+		showFullRecipientAddresses() ? "full" : "address";
+
 	return (
-		<>
-			<div
-				className={clsx(
-					"flex py-2 h-12 items-center px-2 border-b sticky top-0 bg-white z-40 gap-3",
-					scrolled ? "border-neutral-200" : "border-transparent",
-				)}
+		<Show when={!loading()} fallback={<MessageDetailSkeleton />}>
+			<Show
+				when={view()}
+				fallback={
+					<p class="px-6 py-4 text-sm text-neutral-500">
+						{data()?.error ?? t("message.notFound")}
+					</p>
+				}
 			>
-				<MessageReadingHeaderButton assistantVisible={assistantVisible} />
-				{/* <div className="min-w-0 flex-1" /> */}
-				{/* <div className="flex items-center flex-row gap-6">
-					<Link
-						href={getMessageBackHref(message.direction, message.status)}
-						className="rounded-full p-2 text-neutral-600 hover:bg-neutral-100"
-					>
-						<ArrowLeft className="h-5 w-5" />
-					</Link>
-				</div> */}
-				<MessageActions
-					messageId={message.id}
-					mailboxId={message.mailboxId}
-					senderAddress={message.fromAddr}
-					direction={message.direction}
-					folder={message.folder}
-					read={message.read}
-					unsubscribeUrl={data.unsubscribeUrl}
-					subject={message.subject}
-					bodyText={body?.textBody}
-					ownAddress={ownAddress}
-					ownAddresses={ownAddresses}
-					message={message}
-					messageMeta={message}
-					bodyHtml={body?.htmlBody}
-				/>
-				<MessageDetailNavigation
-					messageId={message.id}
-					unread={message.direction === "inbound" && !message.read}
-				/>
-			</div>
-
-			<div
-				ref={scrollRef}
-				onScroll={handleScroll}
-				className="h-full overflow-y-auto overscroll-contain scrollbar-gutter-stable flex-1 min-h-0"
-			>
-				{!message.read && <MarkAsRead messageId={message.id} />}
-
-				<h1
-					className={clsx(
-						!isAnyPanelVisible ? "pl-16" : "pl-10",
-						"pr-6 pb-2 pt-2 text-2xl text-neutral-900",
-					)}
-					title={message.subject ?? t("list.noSubject")}
-				>
-					{message.subject ?? t("list.noSubject")}
-				</h1>
-				{(message.spamScore != null || message.spamSignals) && (
-					<div className="px-6">
-						<div className="mx-auto w-full max-w-[640px]">
-							<SpamScoreDetails
-								score={message.spamScore}
-								verdict={message.spamVerdict}
-								signals={message.spamSignals}
+				{(v) => (
+					<>
+						<div
+							class={clsx(
+								"flex py-2 h-12 items-center px-2 border-b sticky top-0 bg-white z-40 gap-3",
+								scrolled() ? "border-neutral-200" : "border-transparent",
+							)}
+						>
+							<MessageReadingHeaderButton assistantVisible={assistantVisible} />
+							<MessageActions
+								messageId={v().message.id}
+								mailboxId={v().message.mailboxId}
+								senderAddress={v().message.fromAddr}
+								direction={v().message.direction}
+								folder={v().message.folder}
+								read={v().message.read}
+								unsubscribeUrl={v().data.unsubscribeUrl}
+								subject={v().message.subject}
+								bodyText={v().body?.textBody}
+								ownAddress={v().ownAddress}
+								ownAddresses={v().ownAddresses}
+								message={v().message}
+								messageMeta={v().message}
+								bodyHtml={v().body?.htmlBody}
+							/>
+							<MessageDetailNavigation
+								messageId={v().message.id}
+								unread={
+									v().message.direction === "inbound" && !v().message.read
+								}
 							/>
 						</div>
-					</div>
-				)}
-				<ConversationThread
-					currentMessageId={message.id}
-					position={latestMessagesFirst ? "after" : "before"}
-					messages={thread.messages}
-					mailboxId={message.mailboxId}
-					currentAccountName={currentAccountName}
-					ownAddress={ownAddress}
-					ownAddresses={ownAddresses}
-					latestMessagesFirst={latestMessagesFirst}
-					showFullRecipientAddresses={showFullRecipientAddresses}
-					expandedAll={threadExpanded}
-					onExpandedAllChange={setThreadExpanded}
-				/>
-				<article className={clsx("px-6 py-4", !isAnyPanelVisible && "pl-12")}>
-					<div className="w-full">
-						<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 pb-5 pl-4">
-							<div className="flex min-w-0 items-start gap-3">
-								<ContactAvatar
-									mailboxId={message.mailboxId}
-									address={message.fromAddr}
-									name={fromName}
-									hasManagedAvatar={message.direction === "inbound"}
-									className="mt-2"
-								/>
-								<div className="flex-1 min-w-0">
-									<p className="text-sm text-neutral-900 mt-1.25 flex flex-row items-center gap-1 w-full  overflow-hidden">
-										<b className="whitespace-nowrap">
-											{message.direction === "inbound" ? (
-												<ContactDetailsTrigger
-													mailboxId={message.mailboxId}
-													address={message.fromAddr}
-													name={fromName}
+
+						<div
+							ref={scrollRef}
+							onScroll={handleScroll}
+							class="h-full overflow-y-auto overscroll-contain scrollbar-gutter-stable flex-1 min-h-0"
+						>
+							<Show when={!v().message.read}>
+								<MarkAsRead messageId={v().message.id} />
+							</Show>
+
+							<h1
+								class={clsx(
+									!isAnyPanelVisible() ? "pl-16" : "pl-10",
+									"pr-6 pb-2 pt-2 text-2xl text-neutral-900",
+								)}
+								title={v().message.subject ?? t("list.noSubject")}
+							>
+								{v().message.subject ?? t("list.noSubject")}
+							</h1>
+							<Show
+								when={v().message.spamScore != null || v().message.spamSignals}
+							>
+								<div class="px-6">
+									<div class="mx-auto w-full max-w-[640px]">
+										<SpamScoreDetails
+											score={v().message.spamScore}
+											verdict={v().message.spamVerdict}
+											signals={v().message.spamSignals}
+										/>
+									</div>
+								</div>
+							</Show>
+							<ConversationThread
+								{...threadProps(latestMessagesFirst() ? "after" : "before")}
+							/>
+							<article
+								class={clsx("px-6 py-4", !isAnyPanelVisible() && "pl-12")}
+							>
+								<div class="w-full">
+									<div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 pb-5 pl-4">
+										<div class="flex min-w-0 items-start gap-3">
+											<ContactAvatar
+												mailboxId={v().message.mailboxId}
+												address={v().message.fromAddr}
+												name={v().fromName}
+												hasManagedAvatar={v().message.direction === "inbound"}
+												class="mt-2"
+											/>
+											<div class="flex-1 min-w-0">
+												<p class="text-sm text-neutral-900 mt-1.25 flex flex-row items-center gap-1 w-full  overflow-hidden">
+													<b class="whitespace-nowrap">
+														<Show
+															when={v().message.direction === "inbound"}
+															fallback={v().fromName}
+														>
+															<ContactDetailsTrigger
+																mailboxId={v().message.mailboxId}
+																address={v().message.fromAddr}
+																name={v().fromName}
+															/>
+														</Show>
+													</b>{" "}
+													<span class="text-neutral-500 text-xs flex-1 overflow-hidden text-ellipsis min-w-0">
+														&lt;{v().fromAddress}&gt;
+													</span>
+												</p>
+												<p class="text-xs text-neutral-500">
+													{t("source.to").toLowerCase()}{" "}
+													<RecipientList
+														entries={v().toEntries}
+														mailboxId={v().message.mailboxId}
+														style={recipientStyle()}
+													/>
+												</p>
+												<Show when={v().ccEntries.length > 0}>
+													<p class="text-xs text-neutral-500">
+														{t("message.cc")}{" "}
+														<RecipientList
+															entries={v().ccEntries}
+															mailboxId={v().message.mailboxId}
+															style={recipientStyle()}
+														/>
+													</p>
+												</Show>
+												<Show when={v().bccEntries.length > 0}>
+													<p class="text-xs text-neutral-500">
+														{t("message.bcc")}{" "}
+														<RecipientList
+															entries={v().bccEntries}
+															mailboxId={v().message.mailboxId}
+															style={recipientStyle()}
+														/>
+													</p>
+												</Show>
+											</div>
+										</div>
+										<div class="flex shrink-0 items-center gap-2">
+											<MessageStateChips message={v().message} />
+											<p class="text-xs">
+												{v().scheduledAt
+													? formatScheduledSendTime(v().scheduledAt!, t)
+													: formatUserDate(v().message.createdAt, {
+															month: "short",
+															day: "2-digit",
+															year: "numeric",
+															hour: "2-digit",
+															minute: "2-digit",
+														})}
+											</p>
+											<ThreadMessageActions
+												message={v().currentThreadMessage}
+												mailboxId={v().message.mailboxId}
+												ownAddress={v().ownAddress}
+												ownAddresses={v().ownAddresses}
+												starOnly={
+													!thread.messages.some(
+														(threadMessage) =>
+															threadMessage.id === v().message.id,
+													) ||
+													!thread.messages.some(
+														(threadMessage) =>
+															threadMessage.id !== v().message.id,
+													)
+												}
+											/>
+										</div>
+									</div>
+									<Show when={v().scheduledAt}>
+										{(scheduledAt) => (
+											<div class="pl-10">
+												<ScheduledSendBanner
+													messageId={v().message.id}
+													scheduledAt={scheduledAt()}
 												/>
-											) : (
-												fromName
-											)}
-										</b>{" "}
-										<span className="text-neutral-500 text-xs flex-1 overflow-hidden text-ellipsis min-w-0">
-											&lt;{fromAddress}&gt;
-										</span>
-									</p>
-									<p className="text-xs text-neutral-500">
-										{t("source.to").toLowerCase()}{" "}
-										<RecipientList
-											entries={toEntries}
-											mailboxId={message.mailboxId}
-											style={showFullRecipientAddresses ? "full" : "address"}
-										/>
-									</p>
-									{ccEntries.length > 0 && (
-										<p className="text-xs text-neutral-500">
-											{t("message.cc")}{" "}
-											<RecipientList
-												entries={ccEntries}
-												mailboxId={message.mailboxId}
-												style={showFullRecipientAddresses ? "full" : "address"}
-											/>
-										</p>
-									)}
-									{bccEntries.length > 0 && (
-										<p className="text-xs text-neutral-500">
-											{t("message.bcc")}{" "}
-											<RecipientList
-												entries={bccEntries}
-												mailboxId={message.mailboxId}
-												style={showFullRecipientAddresses ? "full" : "address"}
-											/>
-										</p>
-									)}
-								</div>
-							</div>
-							<div className="flex shrink-0 items-center gap-2">
-								<MessageStateChips message={message} />
-								<p className="text-xs">
-									{scheduledAt
-										? formatScheduledSendTime(scheduledAt, t)
-										: formatUserDate(message.createdAt, {
-												month: "short",
-												day: "2-digit",
-												year: "numeric",
-												hour: "2-digit",
-												minute: "2-digit",
-											})}
-								</p>
-								<ThreadMessageActions
-									message={currentThreadMessage}
-									mailboxId={message.mailboxId}
-									ownAddress={ownAddress}
-									ownAddresses={ownAddresses}
-									starOnly={
-										!thread.messages.some(
-											(threadMessage) => threadMessage.id === message.id,
-										) ||
-										!thread.messages.some(
-											(threadMessage) => threadMessage.id !== message.id,
-										)
-									}
-								/>
-							</div>
-						</div>
-						{scheduledAt && (
-							<div className="pl-10">
-								<ScheduledSendBanner
-									messageId={message.id}
-									scheduledAt={scheduledAt}
-								/>
-							</div>
-						)}
-						<div className="prose max-w-none pl-16 text-neutral-900">
-							{htmlBody ? (
-								<EmailHtmlRenderer
-									key={message.id}
-									className="mx-auto"
-									html={htmlBody}
-								/>
-							) : (
-								<pre className="whitespace-pre-wrap text-sm text mx-auto">
-									{cloudAttachmentResult.content}
-								</pre>
-							)}
-							{quotedHtml && <QuotedEmailToggle html={quotedHtml} />}
-							{bodyDisplay.quotedContent.map((quotedContent) => (
-								<PreviousMessage
-									key={`${quotedContent.dateLine}-${quotedContent.content.slice(0, 24)}`}
-									message={quotedContent}
-								/>
-							))}
-						</div>
-						{cloudAttachmentResult.attachments.length > 0 && (
-							<section className="mt-8 border-t border-neutral-100 py-6 pl-16">
-								<h2 className="mb-3 text-sm font-semibold text-neutral-900">
-									{t("message.cloudFiles", {
-										count: cloudAttachmentResult.attachments.length,
-									})}
-								</h2>
-								<div className="grid gap-2 sm:grid-cols-2">
-									{cloudAttachmentResult.attachments.map((attachment) => (
-										<a
-											key={attachment.id}
-											href={attachment.url}
-											target="_blank"
-											rel="noreferrer"
-											className="flex items-center gap-3 rounded-lg border border-neutral-200 p-3 text-left hover:border-blue-200 hover:bg-blue-50/40"
+											</div>
+										)}
+									</Show>
+									<div class="prose max-w-none pl-16 text-neutral-900">
+										<Show
+											when={v().htmlBody}
+											fallback={
+												<pre class="whitespace-pre-wrap text-sm text mx-auto">
+													{v().cloudAttachmentResult.content}
+												</pre>
+											}
 										>
-											<Cloud className="h-5 w-5 shrink-0 text-blue-600" />
-											<span className="min-w-0 flex-1">
-												<span className="block truncate text-sm font-medium text-neutral-900">
-													{attachment.filename}
-												</span>
-												<span className="block text-xs text-neutral-500">
-													{t("message.openFrom", {
-														provider: attachment.provider,
-													})}
-												</span>
-											</span>
-											<ExternalLink className="h-4 w-4 shrink-0 text-neutral-400" />
-										</a>
-									))}
+											{(html) => (
+												<EmailHtmlRenderer class="mx-auto" html={html()} />
+											)}
+										</Show>
+										<Show when={v().quotedHtml}>
+											{(quoted) => <QuotedEmailToggle html={quoted()} />}
+										</Show>
+										<For each={v().bodyDisplay.quotedContent}>
+											{(quotedContent) => (
+												<PreviousMessage message={quotedContent} />
+											)}
+										</For>
+									</div>
+									<Show when={v().cloudAttachmentResult.attachments.length > 0}>
+										<section class="mt-8 border-t border-neutral-100 py-6 pl-16">
+											<h2 class="mb-3 text-sm font-semibold text-neutral-900">
+												{t("message.cloudFiles", {
+													count: v().cloudAttachmentResult.attachments.length,
+												})}
+											</h2>
+											<div class="grid gap-2 sm:grid-cols-2">
+												<For each={v().cloudAttachmentResult.attachments}>
+													{(attachment) => (
+														<a
+															href={attachment.url}
+															target="_blank"
+															rel="noreferrer"
+															class="flex items-center gap-3 rounded-lg border border-neutral-200 p-3 text-left hover:border-blue-200 hover:bg-blue-50/40"
+														>
+															<Cloud class="h-5 w-5 shrink-0 text-blue-600" />
+															<span class="min-w-0 flex-1">
+																<span class="block truncate text-sm font-medium text-neutral-900">
+																	{attachment.filename}
+																</span>
+																<span class="block text-xs text-neutral-500">
+																	{t("message.openFrom", {
+																		provider: attachment.provider,
+																	})}
+																</span>
+															</span>
+															<ExternalLink class="h-4 w-4 shrink-0 text-neutral-400" />
+														</a>
+													)}
+												</For>
+											</div>
+										</section>
+									</Show>
+									<Show when={v().attachments.length > 0}>
+										<section class="mt-8 border-t border-neutral-100 py-6 pl-16">
+											<h2 class="mb-3 text-sm font-semibold text-neutral-900">
+												{t("message.attachments", {
+													count: v().attachments.length,
+												})}
+											</h2>
+											<div class="grid gap-2 sm:grid-cols-2">
+												<For each={v().attachments}>
+													{(attachment) => (
+														<MessageAttachmentCard
+															attachment={attachment}
+															messageId={v().message.id}
+															onPreview={setPreviewAttachment}
+														/>
+													)}
+												</For>
+											</div>
+										</section>
+									</Show>
 								</div>
-							</section>
-						)}
-						{attachments.length > 0 && (
-							<section className="mt-8 border-t border-neutral-100 py-6 pl-16">
-								<h2 className="mb-3 text-sm font-semibold text-neutral-900">
-									{t("message.attachments", { count: attachments.length })}
-								</h2>
-								<div className="grid gap-2 sm:grid-cols-2">
-									{attachments.map((attachment) => (
-										<MessageAttachmentCard
-											key={attachment.id}
-											attachment={attachment}
-											messageId={message.id}
-											onPreview={setPreviewAttachment}
-										/>
-									))}
-								</div>
-							</section>
-						)}
-					</div>
-				</article>
-				<ConversationThread
-					currentMessageId={message.id}
-					position={latestMessagesFirst ? "before" : "after"}
-					messages={thread.messages}
-					mailboxId={message.mailboxId}
-					currentAccountName={currentAccountName}
-					ownAddress={ownAddress}
-					ownAddresses={ownAddresses}
-					latestMessagesFirst={latestMessagesFirst}
-					showFullRecipientAddresses={showFullRecipientAddresses}
-					expandedAll={threadExpanded}
-					onExpandedAllChange={setThreadExpanded}
-				/>
-				<MessageAttachmentViewer
-					attachment={previewAttachment}
-					messageId={message.id}
-					open={previewAttachment !== null}
-					onOpenChange={(open) => {
-						if (!open) setPreviewAttachment(null);
-					}}
-				/>
-			</div>
-		</>
+							</article>
+							<ConversationThread
+								{...threadProps(latestMessagesFirst() ? "before" : "after")}
+							/>
+							<MessageAttachmentViewer
+								attachment={previewAttachment()}
+								messageId={v().message.id}
+								open={previewAttachment() !== null}
+								onOpenChange={(open) => {
+									if (!open) setPreviewAttachment(null);
+								}}
+							/>
+						</div>
+					</>
+				)}
+			</Show>
+		</Show>
 	);
 }

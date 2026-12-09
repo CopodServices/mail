@@ -1,4 +1,4 @@
-import type React from "react";
+import type { JSX } from "solid-js";
 
 type ModifierKey = "ctrl" | "meta" | "alt" | "shift";
 
@@ -17,7 +17,7 @@ export interface CommandItem {
 	title: string;
 	subtitle?: string;
 	category: "Actions" | "Navigation" | "Settings" | "Mailboxes" | "General";
-	icon?: React.ComponentType<{ className?: string }>;
+	icon?: (props: { class?: string }) => JSX.Element;
 	shortcut?: string;
 	keywords?: string[];
 	perform: () => void;

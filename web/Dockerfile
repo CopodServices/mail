@@ -1,26 +1,30 @@
 # syntax=docker/dockerfile:1
 
-# cPOD Mail web client: a static, client-rendered bundle served by nginx, which
+# cPOD Mail web client: a static, client-rendered SolidStart site served by nginx, which
 # also reverse-proxies /api/* to the mail API. There is no Node server.
 
-FROM oven/bun:1 AS deps
+# Vite runs on Node (SolidStart v2 needs >= 24; the prerender step fails under Bun's
+# HTTP client). Bun is only the package manager that reads bun.lock.
+FROM node:24-slim AS deps
+RUN npm install -g bun@1.4.2
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
-FROM oven/bun:1 AS build
+FROM node:24-slim AS build
+RUN npm install -g bun@1.4.2
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # Baked into the bundle. Leave empty to call the API through this origin (/api).
-ARG NEXT_PUBLIC_MAIL_API_URL=""
-ARG NEXT_PUBLIC_SOURCE_URL="https://github.com/copodservices/mail"
-ENV NEXT_PUBLIC_MAIL_API_URL=$NEXT_PUBLIC_MAIL_API_URL
-ENV NEXT_PUBLIC_SOURCE_URL=$NEXT_PUBLIC_SOURCE_URL
+ARG VITE_MAIL_API_URL=""
+ARG VITE_SOURCE_URL="https://github.com/copodservices/mail"
+ENV VITE_MAIL_API_URL=$VITE_MAIL_API_URL
+ENV VITE_SOURCE_URL=$VITE_SOURCE_URL
 RUN bun run build
 
 FROM nginx:1.27-alpine AS runtime
-COPY --from=build /app/out /usr/share/nginx/html
+COPY --from=build /app/.output/public /usr/share/nginx/html
 # The image entrypoint substitutes this into the config template when the
 # container starts, so the API can move without rebuilding the bundle. Keep it
 # a bare origin: the /api prefix is forwarded unchanged.

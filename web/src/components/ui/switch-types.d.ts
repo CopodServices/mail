@@ -1,7 +1,7 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { JSX } from "solid-js";
 
 export type SwitchProps = Omit<
-	ButtonHTMLAttributes<HTMLButtonElement>,
+	JSX.ButtonHTMLAttributes<HTMLButtonElement>,
 	"onChange" | "role"
 > & {
 	checked: boolean;

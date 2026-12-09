@@ -9,7 +9,7 @@ export interface NewMessageEvent {
 
 export interface MessageRealtimeState {
 	dismissNotification: () => void;
-	notification: NewMessageEvent | null;
+	notification: () => NewMessageEvent | null;
 }
 
 export type RealtimeChannelMessage =

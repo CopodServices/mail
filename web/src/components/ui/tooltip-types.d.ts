@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import type { JSX } from "solid-js";
 
 export type TooltipProps = {
 	label: null | string;
-	children: ReactNode;
-	className?: string;
+	children: JSX.Element;
+	class?: string;
 	placement?: "auto" | "right";
 };
 

@@ -1,36 +1,31 @@
-"use client";
-
-import { CalendarClock } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useNavigate } from "@solidjs/router";
+import { CalendarClock } from "lucide-solid";
+import { createSignal } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { apiFetch } from "@/lib/api/client";
 import { clearMessageDetailCache } from "@/lib/messages/detail-cache";
 import { formatScheduledSendTime } from "./scheduled-send-utils";
 
 /** Shown above a scheduled message; cancelling returns it to Drafts. */
-export function ScheduledSendBanner({
-	messageId,
-	scheduledAt,
-}: {
+export function ScheduledSendBanner(props: {
 	messageId: string;
 	scheduledAt: string;
 }) {
 	const { t } = useLanguage();
-	const router = useRouter();
-	const [cancelling, setCancelling] = useState(false);
+	const navigate = useNavigate();
+	const [cancelling, setCancelling] = createSignal(false);
 
 	async function cancelSend() {
 		setCancelling(true);
 		try {
 			const response = await apiFetch(
-				`/api/messages/${messageId}/cancel-schedule`,
+				`/api/messages/${props.messageId}/cancel-schedule`,
 				{ method: "POST" },
 			);
 			if (!response.ok) throw new Error("Unable to cancel");
 			clearMessageDetailCache();
 			window.dispatchEvent(new Event("copod:messages-changed"));
-			router.push("/drafts");
+			navigate("/drafts");
 		} catch {
 			window.alert(t("schedule.cancelFailed"));
 			setCancelling(false);
@@ -38,18 +33,18 @@ export function ScheduledSendBanner({
 	}
 
 	return (
-		<div className="mx-6 mb-2 flex items-center gap-3 rounded-lg bg-neutral-100 px-4 py-3 text-sm text-neutral-600">
-			<CalendarClock className="h-5 w-5 shrink-0 text-neutral-500" />
-			<span className="min-w-0 flex-1">
+		<div class="mx-6 mb-2 flex items-center gap-3 rounded-lg bg-neutral-100 px-4 py-3 text-sm text-neutral-600">
+			<CalendarClock class="h-5 w-5 shrink-0 text-neutral-500" />
+			<span class="min-w-0 flex-1">
 				{t("schedule.sendScheduledFor", {
-					when: formatScheduledSendTime(scheduledAt, t),
+					when: formatScheduledSendTime(props.scheduledAt, t),
 				})}
 			</span>
 			<button
 				type="button"
 				onClick={() => void cancelSend()}
-				disabled={cancelling}
-				className="shrink-0 font-medium text-blue-600 hover:underline disabled:opacity-50"
+				disabled={cancelling()}
+				class="shrink-0 font-medium text-blue-600 hover:underline disabled:opacity-50"
 			>
 				{t("schedule.cancelSend")}
 			</button>

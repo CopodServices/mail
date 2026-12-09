@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { createSignal, For, onCleanup, onMount } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import {
 	isThemePreference,
@@ -27,61 +25,66 @@ const LOCALE_OPTIONS = (Object.keys(locales) as Locale[]).map((code) => ({
 
 export function AppearanceSettings() {
 	const { t, locale, setLocale } = useLanguage();
-	const [preference, setPreference] = useState<ThemePreference>("system");
+	const [preference, setPreference] = createSignal<ThemePreference>("system");
 
-	useEffect(() => {
+	onMount(() => {
 		setPreference(readThemePreference());
 		const sync = () => setPreference(readThemePreference());
 		window.addEventListener(THEME_CHANGED_EVENT, sync);
-		return () => window.removeEventListener(THEME_CHANGED_EVENT, sync);
-	}, []);
+		onCleanup(() => window.removeEventListener(THEME_CHANGED_EVENT, sync));
+	});
 
 	return (
-		<div className="space-y-3">
-			<label className="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
-				<span className="flex-1">
-					<span className="block text-sm font-medium text-neutral-900">
+		<div class="space-y-3">
+			<label class="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
+				<span class="flex-1">
+					<span class="block text-sm font-medium text-neutral-900">
 						{t("settings.theme.label")}
 					</span>
-					<span className="mt-1 block text-sm text-neutral-500">
+					<span class="mt-1 block text-sm text-neutral-500">
 						{t("settings.theme.description")}
 					</span>
 				</span>
 				<Select
-					value={preference}
 					aria-label={t("settings.theme.label")}
-					className="py-1.5 text-sm text-neutral-900"
+					class="py-1.5 text-sm text-neutral-900"
 					onChange={(event) => {
-						const next = event.target.value;
+						const next = event.currentTarget.value;
 						if (!isThemePreference(next)) return;
 						setPreference(next);
 						saveThemePreference(next);
 					}}
 				>
-					{OPTIONS.map((option) => (
-						<option key={option.value} value={option.value}>
-							{t(option.labelKey)}
-						</option>
-					))}
+					<For each={OPTIONS}>
+						{(option) => (
+							<option
+								value={option.value}
+								selected={preference() === option.value}
+							>
+								{t(option.labelKey)}
+							</option>
+						)}
+					</For>
 				</Select>
 			</label>
-			<label className="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
-				<span className="flex-1">
-					<span className="block text-sm font-medium text-neutral-900">
+			<label class="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
+				<span class="flex-1">
+					<span class="block text-sm font-medium text-neutral-900">
 						{t("language.label")}
 					</span>
 				</span>
 				<Select
-					value={locale}
 					aria-label={t("language.label")}
-					className="py-1.5 text-sm text-neutral-900"
-					onChange={(event) => setLocale(event.target.value as Locale)}
+					class="py-1.5 text-sm text-neutral-900"
+					onChange={(event) => setLocale(event.currentTarget.value as Locale)}
 				>
-					{LOCALE_OPTIONS.map((option) => (
-						<option key={option.code} value={option.code}>
-							{option.label}
-						</option>
-					))}
+					<For each={LOCALE_OPTIONS}>
+						{(option) => (
+							<option value={option.code} selected={locale() === option.code}>
+								{option.label}
+							</option>
+						)}
+					</For>
 				</Select>
 			</label>
 		</div>

@@ -14,5 +14,5 @@ export type ContactDetailsTriggerProps = {
 	name: string;
 	/** Visible text. Falls back to name. */
 	label?: string;
-	className?: string;
+	class?: string;
 };

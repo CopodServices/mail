@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { createEffect, createSignal, on, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { useSelectedMailbox } from "@/components/mailbox-provider";
 import { Button } from "@/components/ui/button";
@@ -13,34 +11,44 @@ import { apiFetch } from "@/lib/api/client";
  */
 export function MailboxSignatureForm() {
 	const { t } = useLanguage();
-	const { selectedMailbox, setSelectedMailbox } = useSelectedMailbox();
-	const [value, setValue] = useState(selectedMailbox?.signature ?? "");
-	const [saving, setSaving] = useState(false);
-	const [status, setStatus] = useState<"idle" | "saved" | "failed">("idle");
+	const mailbox = useSelectedMailbox();
+	const [value, setValue] = createSignal(
+		mailbox.selectedMailbox?.signature ?? "",
+	);
+	const [saving, setSaving] = createSignal(false);
+	const [status, setStatus] = createSignal<"idle" | "saved" | "failed">("idle");
 
-	useEffect(() => {
-		setValue(selectedMailbox?.signature ?? "");
-		setStatus("idle");
-	}, [selectedMailbox?.id, selectedMailbox?.signature]);
+	createEffect(
+		on(
+			[
+				() => mailbox.selectedMailbox?.id,
+				() => mailbox.selectedMailbox?.signature,
+			],
+			() => {
+				setValue(mailbox.selectedMailbox?.signature ?? "");
+				setStatus("idle");
+			},
+		),
+	);
 
 	async function save() {
-		if (!selectedMailbox) return;
-		const signature = value.trim() ? value : null;
+		const selected = mailbox.selectedMailbox;
+		if (!selected) return;
+		const address = selected.localPart + "@" + selected.hostname;
+		const trimmedValue = value().trim() ? value() : null;
 		setSaving(true);
 		setStatus("idle");
 		try {
-			const address =
-				selectedMailbox.localPart + "@" + selectedMailbox.hostname;
 			const response = await apiFetch(
 				"/api/mailboxes/" + encodeURIComponent(address),
 				{
 					method: "PATCH",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ signature }),
+					body: JSON.stringify({ signature: trimmedValue }),
 				},
 			);
 			if (!response.ok) throw new Error("save failed");
-			setSelectedMailbox({ ...selectedMailbox, signature });
+			mailbox.setSelectedMailbox({ ...selected, signature: trimmedValue });
 			setStatus("saved");
 		} catch {
 			setStatus("failed");
@@ -49,31 +57,32 @@ export function MailboxSignatureForm() {
 		}
 	}
 
-	if (!selectedMailbox) return null;
-
 	return (
-		<div className="space-y-3">
-			<Textarea
-				value={value}
-				onChange={(event) => setValue(event.target.value)}
-				placeholder={t("settings.signature.placeholder")}
-				rows={4}
-			/>
-			<div className="flex items-center gap-3">
-				<Button type="button" onClick={() => void save()} disabled={saving}>
-					{t("settings.signature.save")}
-				</Button>
-				{status === "saved" && (
-					<span className="text-sm text-neutral-500">
-						{t("settings.signature.saved")}
-					</span>
-				)}
-				{status === "failed" && (
-					<span className="text-sm text-red-600">
-						{t("settings.signature.saveFailed")}
-					</span>
-				)}
+		<Show when={mailbox.selectedMailbox}>
+			<div class="space-y-3">
+				<Textarea
+					value={value()}
+					onInput={(event) => setValue(event.currentTarget.value)}
+					placeholder={t("settings.signature.placeholder")}
+					rows={4}
+				/>
+
+				<div class="flex items-center gap-3">
+					<Button type="button" onClick={() => void save()} disabled={saving()}>
+						{t("settings.signature.save")}
+					</Button>
+					<Show when={status() === "saved"}>
+						<span class="text-sm text-neutral-500">
+							{t("settings.signature.saved")}
+						</span>
+					</Show>
+					<Show when={status() === "failed"}>
+						<span class="text-sm text-red-600">
+							{t("settings.signature.saveFailed")}
+						</span>
+					</Show>
+				</div>
 			</div>
-		</div>
+		</Show>
 	);
 }

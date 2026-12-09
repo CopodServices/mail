@@ -1,13 +1,13 @@
-"use client";
-
-import { usePathname } from "next/navigation";
+import { useLocation } from "@solidjs/router";
 import {
 	createContext,
+	createEffect,
+	createSignal,
+	on,
+	onCleanup,
+	onMount,
 	useContext,
-	useEffect,
-	useLayoutEffect,
-	useState,
-} from "react";
+} from "solid-js";
 import { readInitialColumnWidth } from "./column-width-preferences";
 import { isMobileViewport, useIsMobile } from "./sidebar-mobile-utils";
 import type { SidebarProviderProps, SidebarState } from "./sidebar-state-types";
@@ -28,98 +28,95 @@ const SidebarContext = createContext<SidebarState>({
 	mobileOpen: false,
 });
 
-export function SidebarProvider({
-	children,
-	expandedWidth = 260,
-	mobileOverlay = false,
-}: SidebarProviderProps) {
-	const [minimal, setMinimal] = useState(false);
-	const [forcedMinimal, setForcedMinimal] = useState(false);
-	const [width, setWidth] = useState(expandedWidth);
-	const [widthReady, setWidthReady] = useState(false);
-	const [userId] = useState<string | null>(null);
-	const [storageKey] = useState<string | null>(null);
-	const pathname = usePathname();
+export function SidebarProvider(props: SidebarProviderProps) {
+	const expandedWidth = () => props.expandedWidth ?? 260;
+	const [minimal, setMinimal] = createSignal(false);
+	const [forcedMinimal, setForcedMinimal] = createSignal(false);
+	const [width, setWidth] = createSignal(expandedWidth());
+	const [widthReady, setWidthReady] = createSignal(false);
+	const location = useLocation();
 	const mobile = useIsMobile();
-	const [mobileOpen, setMobileOpen] = useState(false);
+	const [mobileOpen, setMobileOpen] = createSignal(false);
 	// Overlay layouts have no minified rail on phones: the menu is either fully shown over the page or hidden.
-	const overlay = mobileOverlay && mobile;
+	const overlay = () => (props.mobileOverlay ?? false) && mobile();
 
-	useEffect(() => {
-		setMobileOpen(false);
-	}, [pathname, mobile]);
+	createEffect(
+		on([() => location.pathname, mobile], () => {
+			setMobileOpen(false);
+		}),
+	);
 
 	// Collapse on first load and after every navigation on phones, so the overlay never sticks open.
-	useEffect(() => {
-		if (mobile) setMinimal(true);
-	}, [pathname, mobile]);
+	createEffect(
+		on([() => location.pathname, mobile], () => {
+			if (mobile()) setMinimal(true);
+		}),
+	);
 
-	useEffect(() => {
-		if (!mobile) setMinimal(readInitialSidebarMinimal());
-	}, [mobile]);
+	createEffect(
+		on(mobile, () => {
+			if (!mobile()) setMinimal(readInitialSidebarMinimal());
+		}),
+	);
 
-	useLayoutEffect(() => {
+	onMount(() => {
 		setMinimal(readInitialSidebarMinimal());
-		setWidth(readInitialColumnWidth("sidebar", expandedWidth, 200, 480));
+		setWidth(readInitialColumnWidth("sidebar", expandedWidth(), 200, 480));
 		const frame = requestAnimationFrame(() => setWidthReady(true));
-		return () => cancelAnimationFrame(frame);
-	}, [expandedWidth]);
+		onCleanup(() => cancelAnimationFrame(frame));
+	});
 
-	useLayoutEffect(() => {
-		syncInitialSidebarWidth(width, minimal);
-	}, [width, minimal]);
-
-	useEffect(() => {}, []);
+	createEffect(() => {
+		syncInitialSidebarWidth(width(), minimal());
+	});
 
 	function toggle() {
-		if (overlay) {
+		if (overlay()) {
 			setMobileOpen((current) => !current);
 			return;
 		}
-		if (forcedMinimal) {
+		if (forcedMinimal()) {
 			setForcedMinimal(false);
 			setMinimal(false);
-			if (!isMobileViewport()) {
-				saveInitialSidebarMinimal(false);
-				if (storageKey) localStorage.setItem(storageKey, "false");
-			}
+			if (!isMobileViewport()) saveInitialSidebarMinimal(false);
 			return;
 		}
-		setMinimal((current) => {
-			const next = !current;
-			if (!isMobileViewport()) {
-				saveInitialSidebarMinimal(next);
-				if (storageKey) localStorage.setItem(storageKey, String(next));
-			}
-			return next;
-		});
+		const next = !minimal();
+		setMinimal(next);
+		if (!isMobileViewport()) saveInitialSidebarMinimal(next);
 	}
 
+	const value: SidebarState = {
+		get minimal() {
+			return !overlay() && (minimal() || forcedMinimal());
+		},
+		get width() {
+			return width();
+		},
+		userId: null,
+		toggle,
+		setWidth,
+		setForcedMinimal,
+		get mobile() {
+			return overlay();
+		},
+		get mobileOpen() {
+			return mobileOpen();
+		},
+	};
+
 	return (
-		<SidebarContext.Provider
-			value={{
-				minimal: !overlay && (minimal || forcedMinimal),
-				width,
-				userId,
-				toggle,
-				setWidth,
-				setForcedMinimal,
-				mobile: overlay,
-				mobileOpen,
-			}}
-		>
+		<SidebarContext.Provider value={value}>
 			<div
-				className="h-full"
-				style={
-					{
-						"--sidebar-width": widthReady
-							? `${minimal || forcedMinimal ? 72 : width}px`
-							: `var(--persisted-sidebar-width, ${expandedWidth}px)`,
-						"--sidebar-transition-duration": widthReady ? "200ms" : "0ms",
-					} as React.CSSProperties
-				}
+				class="h-full"
+				style={{
+					"--sidebar-width": widthReady()
+						? `${minimal() || forcedMinimal() ? 72 : width()}px`
+						: `var(--persisted-sidebar-width, ${expandedWidth()}px)`,
+					"--sidebar-transition-duration": widthReady() ? "200ms" : "0ms",
+				}}
 			>
-				{children}
+				{props.children}
 			</div>
 		</SidebarContext.Provider>
 	);

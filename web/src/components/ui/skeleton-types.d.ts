@@ -1,3 +1,3 @@
-import type { HTMLAttributes } from "react";
+import type { JSX } from "solid-js";
 
-export type SkeletonProps = HTMLAttributes<HTMLDivElement>;
+export type SkeletonProps = JSX.HTMLAttributes<HTMLDivElement>;

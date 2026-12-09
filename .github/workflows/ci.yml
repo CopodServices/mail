@@ -93,6 +93,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # SolidStart v2 builds on Node >= 24; Bun only installs from bun.lock.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
@@ -105,9 +110,17 @@ jobs:
         working-directory: web
         run: bun run lint
 
+      - name: Typecheck
+        working-directory: web
+        run: bun run typecheck
+
       - name: Test
         working-directory: web
         run: bun test
+
+      - name: Build
+        working-directory: web
+        run: bun run build
 
   docker-web:
     name: Docker (web)
@@ -140,7 +153,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The web client is its own image (nginx serving the static export), built
+      # The web client is its own image (nginx serving the static build), built
       # from web/ and published next to the API as ghcr.io/<owner>/mail-web.
       - name: Build web image (and push on main)
         uses: docker/build-push-action@v6
@@ -160,6 +173,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # SolidStart v2 builds on Node >= 24; Bun only installs from bun.lock.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - uses: oven-sh/setup-bun@v2
         with:

@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 
 const base = process.env.MAIL_API_URL?.trim().replace(/\/+$/, "");
 // The client reads this when its API base module is first imported.
-process.env.NEXT_PUBLIC_MAIL_API_URL = base ?? "";
+process.env.VITE_MAIL_API_URL = base ?? "";
 
 type Client = typeof import("@/lib/api/endpoints");
 type Adapt = typeof import("@/lib/api/adapters");

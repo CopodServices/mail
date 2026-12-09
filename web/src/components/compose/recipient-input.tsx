@@ -1,8 +1,5 @@
-"use client";
-
-import { X } from "lucide-react";
-import type { KeyboardEvent } from "react";
-import { useRef, useState } from "react";
+import { X } from "lucide-solid";
+import { createSignal, For, Show } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { Label } from "@/components/ui/label";
 import { getEmailAddress } from "@/lib/email/address";
@@ -19,130 +16,124 @@ import {
  * presses Enter or Tab, pastes a list, or leaves the field; Backspace on an
  * empty field pulls the last chip back out for editing.
  */
-export function RecipientInput({
-	id,
-	label,
-	value,
-	onChange,
-	placeholder,
-	disabled,
-	required,
-	defaultDomain,
-	autoFocus,
-	trailing,
-}: RecipientInputProps) {
+export function RecipientInput(props: RecipientInputProps) {
 	const { t } = useLanguage();
-	const [draft, setDraft] = useState("");
-	const inputRef = useRef<HTMLInputElement | null>(null);
+	const [draft, setDraft] = createSignal("");
+	let inputRef: HTMLInputElement | undefined;
 
-	function commit(raw = draft) {
-		const entries = parseRecipientEntries(raw, value, defaultDomain);
-		if (entries.length > 0) onChange([...value, ...entries]);
+	function commit(raw = draft()) {
+		const entries = parseRecipientEntries(
+			raw,
+			props.value,
+			props.defaultDomain,
+		);
+		if (entries.length > 0) props.onChange([...props.value, ...entries]);
 		setDraft("");
+		if (inputRef) inputRef.value = "";
 	}
 
-	function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+	function onKeyDown(event: KeyboardEvent) {
 		if (
 			event.key === "," ||
 			event.key === ";" ||
 			event.key === "Enter" ||
-			(event.key === "Tab" && draft.trim())
+			(event.key === "Tab" && draft().trim())
 		) {
 			if (event.key !== "Tab") event.preventDefault();
 			commit();
 			return;
 		}
-		if (event.key === "Backspace" && !draft && value.length > 0) {
+		if (event.key === "Backspace" && !draft() && props.value.length > 0) {
 			event.preventDefault();
-			const last = value[value.length - 1];
-			onChange(value.slice(0, -1));
+			const last = props.value[props.value.length - 1];
+			props.onChange(props.value.slice(0, -1));
 			setDraft(last);
+			if (inputRef) inputRef.value = last;
 		}
 	}
 
 	return (
 		<div
-			className="flex min-h-9 items-center gap-2 border-b border-neutral-100 px-4 py-1"
-			onClick={() => inputRef.current?.focus()}
+			class="flex min-h-9 items-center gap-2 border-b border-neutral-100 px-4 py-1"
+			onClick={() => inputRef?.focus()}
 		>
 			<Label
-				htmlFor={id}
-				className="min-w-12 shrink-0 whitespace-nowrap text-sm text-neutral-500"
+				for={props.id}
+				class="min-w-12 shrink-0 whitespace-nowrap text-sm text-neutral-500"
 			>
-				{label}
+				{props.label}
 			</Label>
-			<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-				{value.map((entry) => {
-					const valid = isValidRecipient(entry);
-					return (
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+				<For each={props.value}>
+					{(entry) => (
 						<span
-							key={entry}
 							title={getEmailAddress(entry)}
-							className={cn(
+							class={cn(
 								"inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs",
-								valid
+								isValidRecipient(entry)
 									? "border-neutral-200 bg-neutral-50 text-neutral-800"
 									: "border-red-200 bg-red-50 text-red-700",
 							)}
 						>
-							<span className="truncate">
-								{getRecipientLabel(entry, defaultDomain)}
+							<span class="truncate">
+								{getRecipientLabel(entry, props.defaultDomain)}
 							</span>
-							{!disabled && (
+							<Show when={!props.disabled}>
 								<button
 									type="button"
 									aria-label={t("recipient.remove", {
 										address: getEmailAddress(entry),
 									})}
-									className="rounded-full p-0.5 text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700"
+									class="rounded-full p-0.5 text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700"
 									onClick={(event) => {
 										event.stopPropagation();
-										onChange(value.filter((item) => item !== entry));
+										props.onChange(
+											props.value.filter((item) => item !== entry),
+										);
 									}}
 								>
-									<X className="h-3 w-3" />
+									<X class="h-3 w-3" />
 								</button>
-							)}
+							</Show>
 						</span>
-					);
-				})}
+					)}
+				</For>
 				<input
-					ref={inputRef}
-					id={id}
-					value={draft}
-					onChange={(event) => {
+					ref={(el) => {
+						inputRef = el;
+						if (props.autoFocus) queueMicrotask(() => el.focus());
+					}}
+					id={props.id}
+					onInput={(event) => {
+						const next = event.currentTarget.value;
 						// A pasted list should split immediately instead of waiting for a comma.
-						if (
-							/[,;]/.test(event.target.value) &&
-							event.target.value.length - draft.length > 1
-						) {
-							commit(event.target.value);
+						if (/[,;]/.test(next) && next.length - draft().length > 1) {
+							commit(next);
 							return;
 						}
-						setDraft(event.target.value);
+						setDraft(next);
 					}}
 					onKeyDown={onKeyDown}
 					onBlur={() => commit()}
 					type="text"
-					autoComplete="off"
-					autoFocus={autoFocus}
-					spellCheck={false}
-					placeholder={value.length === 0 ? placeholder : undefined}
-					disabled={disabled}
+					autocomplete="off"
+					spellcheck={false}
+					placeholder={props.value.length === 0 ? props.placeholder : undefined}
+					disabled={props.disabled}
 					// Native `required` would block submit while chips exist; the form checks itself.
-					aria-required={required}
-					className="h-7 min-w-32 flex-1 border-0 bg-transparent p-0 text-sm outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed"
+					aria-required={props.required}
+					class="h-7 min-w-32 flex-1 border-0 bg-transparent p-0 text-sm outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed"
 				/>
 			</div>
-			{trailing && (
-				// Toggles live inside the clickable row; keep their clicks from refocusing this field.
+			<Show when={props.trailing}>
+				{/* Toggles live inside the clickable row; keep their clicks from refocusing this field. */}
 				<div
-					className="flex shrink-0 items-center gap-1 text-xs text-neutral-500"
+					class="flex shrink-0 items-center gap-1 text-xs text-neutral-500"
 					onClick={(event) => event.stopPropagation()}
 				>
-					{trailing}
+					{props.trailing}
 				</div>
-			)}
+			</Show>
 		</div>
 	);
 }
