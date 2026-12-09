@@ -85,62 +85,6 @@ services:
       - "3002:8080"
     depends_on:
       - mail
-  # --- Admin panel: a standalone API with its own database, plus a static UI ---
-  admin-db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: cpod_admin
-      POSTGRES_PASSWORD: cpod_admin
-      POSTGRES_DB: cpod_admin
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cpod_admin -d cpod_admin"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    ports:
-      - "5433:5432"
-    volumes:
-      - admindata:/var/lib/postgresql/data
-
-  # The admin API: signs admins in and manages mail only through the mail API,
-  # with the operator key that only this service holds.
-  admin-api:
-    build:
-      context: .
-      dockerfile: admin-api/Dockerfile
-    env_file:
-      - path: admin-api/.env
-        required: false
-    environment:
-      ADMIN_DATABASE_URL: postgres://cpod_admin:cpod_admin@admin-db:5432/cpod_admin
-      MAIL_API_URL: http://mail:8080
-      # The mail service's API_KEY; set it in .env (compose reads it for this).
-      MAIL_API_KEY: ${API_KEY:-}
-      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-ZGV2LWFkbWluLXNlc3Npb24tc2VjcmV0LWNoYW5nZS1tZS1wbGVhc2Uh}
-      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-me-now}
-      # The local stack is plain HTTP, so the cookies cannot be Secure.
-      ADMIN_COOKIE_SECURE: "false"
-    ports:
-      - "8090:8090"
-    depends_on:
-      admin-db:
-        condition: service_healthy
-      mail:
-        condition: service_started
-
-  # The admin panel: a static bundle served by nginx, which proxies /api/* to
-  # admin-api. Web UI on :3003.
-  admin-web:
-    build:
-      context: ./admin-web
-    environment:
-      ADMIN_API_URL: http://admin-api:8090
-    ports:
-      - "3003:8080"
-    depends_on:
-      - admin-api
-
   # Antispam state: greylisting, per-IP rate limits, DNSBL negative cache.
   redis:
     image: redis:7-alpine
@@ -158,5 +102,4 @@ services:
 
 volumes:
   pgdata:
-  admindata:
   clamdata:

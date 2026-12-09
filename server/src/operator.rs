@@ -1,7 +1,8 @@
 //! Operator-only views the admin service reads through this API: instance
 //! statistics, the outbound queue and the spam engine's effective
-//! configuration. Every route here requires the operator API key.
+//! configuration. Each route needs its own (global) permission.
 
+use crate::access::{self, ClientIp};
 use crate::api::{
     ApiError, DataResponse, ListResponse, Principal, bad_request, db_error, not_found,
 };
@@ -114,7 +115,7 @@ pub async fn get_stats(
     State(state): State<AppState>,
     principal: Principal,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal.require(&state, "stats.read", None).await?;
     let row = state
         .db
         .query_one_raw(Statement::from_string(DatabaseBackend::Postgres, STATS_SQL))
@@ -253,7 +254,7 @@ pub async fn list_queue(
     principal: Principal,
     Query(query): Query<QueueQuery>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal.require(&state, "queue.read", None).await?;
     let limit = query
         .limit
         .unwrap_or(DEFAULT_QUEUE_LIMIT)
@@ -369,9 +370,10 @@ fn escape_like(value: &str) -> String {
 pub async fn retry_job(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal.require(&state, "queue.manage", None).await?;
     let now = Utc::now();
     // Conditional on the status, so a job the worker claimed between the
     // operator's read and this write is not reset under it.
@@ -388,7 +390,19 @@ pub async fn retry_job(
         .exec(&state.db)
         .await
         .map_err(db_error)?;
-    finish_transition(&state, id, result.rows_affected, "pending or failed").await
+    let response = finish_transition(&state, id, result.rows_affected, "pending or failed").await?;
+    if response.status().is_success() {
+        access::audit(
+            &state.db,
+            &principal.actor(),
+            ip.as_deref(),
+            "queue.retry",
+            &id.to_string(),
+            None,
+        )
+        .await;
+    }
+    Ok(response)
 }
 
 /// Stops a waiting job: it is marked failed with the operator's reason, so the
@@ -407,9 +421,10 @@ pub async fn retry_job(
 pub async fn cancel_job(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal.require(&state, "queue.manage", None).await?;
     let result = outbound_job::Entity::update_many()
         .col_expr(outbound_job::Column::Status, Expr::value(JobStatus::Failed))
         .col_expr(
@@ -422,7 +437,19 @@ pub async fn cancel_job(
         .exec(&state.db)
         .await
         .map_err(db_error)?;
-    finish_transition(&state, id, result.rows_affected, "pending").await
+    let response = finish_transition(&state, id, result.rows_affected, "pending").await?;
+    if response.status().is_success() {
+        access::audit(
+            &state.db,
+            &principal.actor(),
+            ip.as_deref(),
+            "queue.cancel",
+            &id.to_string(),
+            None,
+        )
+        .await;
+    }
+    Ok(response)
 }
 
 /// Answers a queue transition: the updated job, 404 when it does not exist, or
@@ -505,7 +532,7 @@ pub async fn get_spam_engine(
     State(state): State<AppState>,
     principal: Principal,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal.require(&state, "spam.read", None).await?;
     // A running engine reports the configuration it was started with; with
     // filtering off there is none, so read what the next start would use.
     let config = match &state.spam {

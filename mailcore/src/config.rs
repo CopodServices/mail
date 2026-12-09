@@ -79,7 +79,9 @@ pub struct Config {
     pub session_secret: String,
     /// Marks the session cookie Secure; disable only for plain-HTTP deployments.
     pub session_cookie_secure: bool,
-    pub api_key: Option<String>,
+    /// The mailbox made master admin when none exists yet; it is created with
+    /// the bootstrap password if missing.
+    pub admin_bootstrap_address: Option<String>,
     pub server_port: u16,
     pub smtp_listen: String,
     pub submission_listen: String,
@@ -124,7 +126,7 @@ impl Config {
             database_url: required("DATABASE_URL"),
             session_secret: required("SESSION_SECRET"),
             session_cookie_secure: flag("SESSION_COOKIE_SECURE", true),
-            api_key: optional("API_KEY"),
+            admin_bootstrap_address: optional("ADMIN_BOOTSTRAP_ADDRESS"),
             server_port: number("SERVER_PORT", 8080u16),
             smtp_listen: optional("SMTP_LISTEN").unwrap_or_else(|| "0.0.0.0:2525".to_string()),
             submission_listen: optional("SUBMISSION_LISTEN")

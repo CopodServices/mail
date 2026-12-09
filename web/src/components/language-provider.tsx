@@ -6,6 +6,11 @@ import {
 	type ParentProps,
 	useContext,
 } from "solid-js";
+import {
+	formatDateTime as formatDateTimeIn,
+	formatNumber as formatNumberIn,
+	formatRelative as formatRelativeIn,
+} from "@/lib/admin/format";
 import type { Locale, Messages } from "@/lib/i18n/types";
 import {
 	createTranslator,
@@ -85,4 +90,17 @@ export function LanguageProvider(props: ParentProps) {
 
 export function useLanguage() {
 	return useContext(LanguageContext);
+}
+
+/** Dates, relative times and numbers in the active language (admin pages). */
+export function useFormat() {
+	const { locale } = useLanguage();
+	return {
+		dateTime: (value: string | null | undefined) =>
+			formatDateTimeIn(value, locale()),
+		relative: (value: string | null | undefined) =>
+			formatRelativeIn(value, undefined, locale()),
+		number: (value: number | null | undefined) =>
+			formatNumberIn(value, locale()),
+	};
 }

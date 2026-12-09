@@ -107,10 +107,9 @@ Smoke test the inbound path (the .env seeds postmaster@example.test):
 
 ## HTTP API
 
-Callers are either the operator (Authorization: Bearer <API_KEY>, which manages
-every tenant) or a mailbox session from POST /api/session. Without an API key
-an unauthenticated caller is treated as the operator, which is how the local
-examples below run.
+Callers are either an API key (Authorization: Bearer cpk_..., made in the admin
+area at /admin) or a mailbox session from POST /api/session. See
+docs/mail-api.md for the permission model.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -166,7 +165,7 @@ the MTA's stored messages stay immutable.
 | DATABASE_URL | PostgreSQL connection for the mail database |
 | SESSION_SECRET | HS256 key for webmail session cookies |
 | SESSION_COOKIE_SECURE | Marks the session cookie Secure (default true) |
-| API_KEY | Operator bearer token: manages every tenant (empty disables auth) |
+| ADMIN_BOOTSTRAP_ADDRESS | Mailbox made the first master admin when none exists (created with MAIL_BOOTSTRAP_PASSWORD if missing) |
 | SMTP_LISTEN / SUBMISSION_LISTEN | Listener addresses (0.0.0.0:2525 / :2587) |
 | IMAP_LISTEN / POP3_LISTEN | Reader listener addresses; unset leaves that reader out entirely (0.0.0.0:993 / :995 in production, :1993 / :1995 locally) |
 | MAIL_HOSTNAME | EHLO name of this server |
@@ -180,9 +179,8 @@ the MTA's stored messages stay immutable.
 
 ## Multitenancy and authentication
 
-A tenant is a domain. Domains and mailboxes are created only through the
-operator API (Authorization: Bearer API_KEY); the web client has no admin
-surface. End users sign in with their mailbox address and password:
+A tenant is a domain. Domains and mailboxes are created by admins in the
+webmail's admin area (/admin) or with an API key. End users sign in with their mailbox address and password:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -304,7 +302,6 @@ something this service configures.
 | entity | SeaORM entities |
 | migration + migrator | Schema migrations and the one-shot runner |
 | server | The mail binary: SMTP listeners, HTTP API, bootstrap |
-| admin-api | The admin panel's API: its own database (admins, audit log); manages mail only through the mail API |
 
 ## Deployment notes (out of scope for now)
 
@@ -338,32 +335,20 @@ on main, next to the API image `ghcr.io/copodservices/mail`.
 See web/README.md, docs/mail-api.md, and NOTICE for the contract and the
 Mailflare attribution.
 
-## Admin panel
+## Admin area
 
-The admin panel is two services of its own, separate from the mail service and
-the webmail:
+The admin area is part of the webmail, at `/admin` on the same host (for
+example https://webmail.example.com/admin). There is one identity: a mailbox
+and its password. A signed-in mailbox that holds no admin grant gets 403
+(nginx checks `GET /api/admin/session` before serving `/admin`, and the API
+enforces every permission itself).
 
-- admin-api/ (Rust, port 8090) has its own PostgreSQL database (`admin-db`:
-  admin accounts and the audit log), its own migrations and its own session
-  (cookies `cpod_admin_*`, signed with `ADMIN_SESSION_SECRET`). It reads and
-  changes mail only through the mail HTTP API, with the operator `API_KEY`
-  (`MAIL_API_KEY`) that only this service holds; the browser never sees it.
-- admin-web/ is a static, client-rendered SolidStart site served by nginx (port 3003),
-  which proxies /api/* to admin-api. Pages: overview, domains, mailboxes (quota,
-  forwarding, password reset), the outbound queue (retry, cancel), spam filter
-  settings (read-only), the audit log and admin accounts.
-
-The mail service gains operator-only views for it: `GET /api/stats`,
-`GET /api/queue`, `POST /api/queue/{id}/retry|cancel` and
-`GET /api/spam/engine` (see docs/mail-api.md and docs/admin-api.md).
-
-    cp admin-api/.env.example admin-api/.env
-    make up admin-up-deps        # Postgres, S3 mock, Mailpit and the admin database
-    make dev                     # the mail service on :8080
-    make admin-api-dev           # the admin API on :8090 (seeds ADMIN_USERNAME / ADMIN_PASSWORD)
-    make admin-web-dev           # http://localhost:3003
-    make admin-up                # or run admin-db, admin-api and admin-web in containers
-
-CI builds both images on every pull request and pushes
-`ghcr.io/copodservices/mail-admin-api` and `ghcr.io/copodservices/mail-admin-web`
-on main. Publish the panel on its own host, never on the webmail's origin.
+- **Roles** are sets of permissions, edited as a matrix. Admins and sub admins
+  can create roles, but only from permissions they hold themselves.
+- **Admins** are mailboxes granted a role for all domains or a list of them.
+  A sub admin can grant within their own domains and permissions only.
+- **API keys** replace the old static `API_KEY`: each has a role and scope,
+  is shown once, and can be revoked.
+- Pages: overview, domains, mailboxes, queue, spam engine, audit log, roles,
+  admins, API keys; a menu entry shows only if the admin holds its permission.
+- The first master is `ADMIN_BOOTSTRAP_ADDRESS`; the last master is protected.

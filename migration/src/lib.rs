@@ -18,6 +18,7 @@ mod m20261011_000014_message_search_trgm;
 mod m20261011_000015_imap_pop3;
 mod m20261011_000015_mailbox_usage;
 mod m20261011_000016_search_trgm;
+mod m20261210_000017_rbac;
 
 pub struct Migrator;
 
@@ -43,6 +44,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261011_000016_search_trgm::Migration),
             Box::new(m20261011_000014_message_search_trgm::Migration),
             Box::new(m20261011_000015_imap_pop3::Migration),
+            Box::new(m20261210_000017_rbac::Migration),
         ]
     }
 }

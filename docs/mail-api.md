@@ -9,13 +9,22 @@ needed and the API address does not have to be baked into the bundle.
 
 There are two kinds of caller, and the API tells them apart on every route:
 
-- **Operator** — Authorization: Bearer API_KEY. This is the admin credential:
-  it manages every tenant and is what domains and mailboxes are created with.
-  When API_KEY is unset (development) an unauthenticated caller is the operator.
+- **API key** — `Authorization: Bearer cpk_…`. Keys are made in the admin area
+  (`/admin`, API keys) and carry one role and a domain scope; the key is shown
+  once and only its hash is stored. A key reaches the management routes its
+  role allows (domains, mailboxes, roles, queue, ...) and cannot read or send
+  mail unless its role holds `mail.access`.
 - **Mailbox session** — the cookie the web client gets from POST /api/session.
-  It reaches exactly one mailbox: the client's mailbox filters are ignored, so
-  every list, read, write, draft, contact, template, preference and realtime
-  frame is scoped to it, and anything else answers 404.
+  It reaches exactly one mailbox for mail. A mailbox that holds an admin grant
+  also administers what its roles allow, over the domains each grant covers.
+
+Permissions (`GET /api/admin/permissions`) are fixed; roles are sets of them.
+Creating roles, grants and keys is bounded by what the caller holds: a role
+holds only permissions its author has, and a grant or key never reaches
+beyond the grantor's own domains (403 otherwise). The last master cannot be
+removed, deactivated or revoked (409). Changes are written to the audit log
+(`GET /api/admin/audit`). `GET /api/admin/session` answers 200 for an admin,
+403 for a signed-in non-admin and 401 for nobody.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
