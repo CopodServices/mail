@@ -7,9 +7,6 @@ import {
 	ErrorNotice,
 	Loading,
 	PageHeader,
-	Table,
-	Td,
-	Th,
 } from "@/components/admin/page";
 import { Button } from "@/components/admin/ui/button";
 import {
@@ -180,77 +177,61 @@ export default function RolesPage() {
 							when={rows().length}
 							fallback={<Empty>{t("admin.roles.empty")}</Empty>}
 						>
-							<Table>
-								<thead>
-									<tr>
-										<Th>{t("admin.roles.name")}</Th>
-										<For each={keys()}>
-											{(permission) => (
-												<Th class="whitespace-nowrap font-mono normal-case">
-													{permission.key}
-												</Th>
-											)}
-										</For>
-										<Th class="text-end">{t("admin.common.actions")}</Th>
-									</tr>
-								</thead>
-								<tbody>
-									<For each={rows()}>
-										{(role) => (
-											<tr>
-												<Td class="font-medium text-neutral-900">
+							<ul class="divide-y divide-neutral-100">
+								<For each={rows()}>
+									{(role) => (
+										<li class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between">
+											<div class="min-w-0">
+												<p class="font-medium text-neutral-900">
 													{role.name}
 													<Show when={role.system}>
 														<Badge tone="blue" class="ms-2">
 															{t("admin.roles.builtin")}
 														</Badge>
 													</Show>
-												</Td>
-												<For each={keys()}>
-													{(permission) => (
-														<Td class="text-center">
-															<input
-																type="checkbox"
-																disabled
-																checked={role.permissions.includes(
-																	permission.key,
-																)}
-																aria-label={`${role.name} ${permission.key}`}
-															/>
-														</Td>
-													)}
-												</For>
-												<Td class="text-end">
-													<Show when={role.editable}>
-														<div class="flex justify-end gap-1">
-															<Button
-																variant="ghost"
-																size="icon"
-																aria-label={t("admin.roles.editLabel", {
-																	name: role.name,
-																})}
-																onClick={() => setEditing(role)}
+												</p>
+												<ul class="mt-2 flex flex-wrap gap-1.5">
+													<For each={keys()}>
+														{(permission) => (
+															<Show
+																when={role.permissions.includes(permission.key)}
 															>
-																<Pencil class="h-4 w-4" />
-															</Button>
-															<Button
-																variant="ghost"
-																size="icon"
-																aria-label={t("admin.roles.deleteLabel", {
-																	name: role.name,
-																})}
-																onClick={() => setDeleting(role)}
-															>
-																<Trash2 class="h-4 w-4 text-red-600" />
-															</Button>
-														</div>
-													</Show>
-												</Td>
-											</tr>
-										)}
-									</For>
-								</tbody>
-							</Table>
+																<li class="rounded-md bg-neutral-100 px-2 py-0.5 font-mono text-xs text-neutral-700">
+																	{permission.key}
+																</li>
+															</Show>
+														)}
+													</For>
+												</ul>
+											</div>
+											<Show when={role.editable}>
+												<div class="flex shrink-0 gap-1 sm:justify-end">
+													<Button
+														variant="ghost"
+														size="icon"
+														aria-label={t("admin.roles.editLabel", {
+															name: role.name,
+														})}
+														onClick={() => setEditing(role)}
+													>
+														<Pencil class="h-4 w-4" />
+													</Button>
+													<Button
+														variant="ghost"
+														size="icon"
+														aria-label={t("admin.roles.deleteLabel", {
+															name: role.name,
+														})}
+														onClick={() => setDeleting(role)}
+													>
+														<Trash2 class="h-4 w-4 text-red-600" />
+													</Button>
+												</div>
+											</Show>
+										</li>
+									)}
+								</For>
+							</ul>
 						</Show>
 					)}
 				</Show>
