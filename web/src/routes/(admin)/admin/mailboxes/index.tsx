@@ -113,6 +113,8 @@ function CreateMailboxDialog(props: {
 	onOpenChange: (open: boolean) => void;
 	domains: string[];
 	defaultDomain: string;
+	/** Whether the caller may set a quota for a mailbox in this domain. */
+	canQuota: (domain: string) => boolean;
 	onCreated: () => Promise<void>;
 }) {
 	const { t } = useLanguage();
@@ -152,7 +154,7 @@ function CreateMailboxDialog(props: {
 			await api.mailboxes.create({
 				address,
 				password: password(),
-				quota_bytes: quotaBytes,
+				quota_bytes: props.canQuota(domain()) ? quotaBytes : 0,
 			});
 			await props.onCreated();
 			props.onOpenChange(false);
@@ -209,15 +211,17 @@ function CreateMailboxDialog(props: {
 							onChange={setPassword}
 						/>
 					</div>
-					<div class="space-y-1.5">
-						<Label for="quota">{t("admin.mailboxes.create.quota")}</Label>
-						<Input
-							id="quota"
-							placeholder={t("admin.mailboxes.create.quotaPlaceholder")}
-							value={quota()}
-							onInput={(event) => setQuota(event.currentTarget.value)}
-						/>
-					</div>
+					<Show when={props.canQuota(domain())}>
+						<div class="space-y-1.5">
+							<Label for="quota">{t("admin.mailboxes.create.quota")}</Label>
+							<Input
+								id="quota"
+								placeholder={t("admin.mailboxes.create.quotaPlaceholder")}
+								value={quota()}
+								onInput={(event) => setQuota(event.currentTarget.value)}
+							/>
+						</div>
+					</Show>
 					<ErrorNotice message={error()} class="mb-0" />
 					<DialogFooter>
 						<Button variant="outline" onClick={() => props.onOpenChange(false)}>
@@ -244,8 +248,9 @@ function domainOf(address: string): string {
 
 function EditMailboxDialog(props: {
 	mailbox: Mailbox | null;
-	/** Whether the caller may change settings / reset the password here. */
+	/** Whether the caller may change settings / quota / the password here. */
 	canUpdate: boolean;
+	canQuota: boolean;
 	canReset: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSaved: () => Promise<void>;
@@ -275,7 +280,8 @@ function EditMailboxDialog(props: {
 		const mailbox = props.mailbox;
 		if (!mailbox) return;
 		const quotaBytes = parseQuota(quota());
-		if (quotaBytes === null) return setError(t("admin.mailboxes.error.quota"));
+		if (props.canQuota && quotaBytes === null)
+			return setError(t("admin.mailboxes.error.quota"));
 		if (forwardTo().trim() && !isEmailAddress(forwardTo()))
 			return setError(t("admin.mailboxes.error.forward"));
 		if (password() && password().length < 8)
@@ -288,9 +294,14 @@ function EditMailboxDialog(props: {
 			if (name !== (mailbox.display_name ?? null)) patch.display_name = name;
 			const forward = forwardTo().trim() || null;
 			if (forward !== (mailbox.forward_to ?? null)) patch.forward_to = forward;
-			if (quotaBytes !== mailbox.quota_bytes) patch.quota_bytes = quotaBytes;
 			if (active() !== mailbox.active) patch.active = active();
 		}
+		if (
+			props.canQuota &&
+			quotaBytes !== null &&
+			quotaBytes !== mailbox.quota_bytes
+		)
+			patch.quota_bytes = quotaBytes;
 		if (props.canReset && password()) patch.password = password();
 		if (Object.keys(patch).length === 0) {
 			props.onOpenChange(false);
@@ -340,6 +351,17 @@ function EditMailboxDialog(props: {
 								onInput={(event) => setForwardTo(event.currentTarget.value)}
 							/>
 						</div>
+						<label class="flex items-center gap-2 text-sm">
+							<input
+								type="checkbox"
+								class="h-4 w-4 accent-blue-600"
+								checked={active()}
+								onChange={(event) => setActive(event.currentTarget.checked)}
+							/>
+							{t("admin.mailboxes.edit.activeLabel")}
+						</label>
+					</fieldset>
+					<Show when={props.canQuota}>
 						<div class="space-y-1.5">
 							<Label for="edit-quota">{t("admin.mailboxes.edit.quota")}</Label>
 							<Input
@@ -354,16 +376,7 @@ function EditMailboxDialog(props: {
 								})}
 							</p>
 						</div>
-						<label class="flex items-center gap-2 text-sm">
-							<input
-								type="checkbox"
-								class="h-4 w-4 accent-blue-600"
-								checked={active()}
-								onChange={(event) => setActive(event.currentTarget.checked)}
-							/>
-							{t("admin.mailboxes.edit.activeLabel")}
-						</label>
-					</fieldset>
+					</Show>
 					<Show when={props.canReset}>
 						<div class="space-y-1.5">
 							<Label for="reset-password">
@@ -384,7 +397,9 @@ function EditMailboxDialog(props: {
 						</Button>
 						<Button
 							type="submit"
-							disabled={busy() || !(props.canUpdate || props.canReset)}
+							disabled={
+								busy() || !(props.canUpdate || props.canReset || props.canQuota)
+							}
 						>
 							{busy() ? t("admin.common.saving") : t("admin.common.save")}
 						</Button>
@@ -437,10 +452,25 @@ export default function MailboxesPage() {
 			names.add(row.address.slice(row.address.lastIndexOf("@") + 1));
 		return [...names].sort();
 	};
-	const creatable = () => {
+	// A domain that already holds its maximum of mailboxes cannot take another.
+	const isFull = (name: string) => {
+		const row = (domains.data() ?? []).find((item) => item.name === name);
+		return (
+			!!row && row.max_mailboxes > 0 && row.mailbox_count >= row.max_mailboxes
+		);
+	};
+	const creatableAll = () => {
 		const scope = domainsFor(me, "mailboxes.create");
 		return scope === null ? domainNames() : scope;
 	};
+	const creatable = () => creatableAll().filter((name) => !isFull(name));
+	// The quota and mailbox room left in the domains in view.
+	const summaries = () =>
+		(domains.data() ?? []).filter(
+			(row) =>
+				(!domain() || row.name === domain()) &&
+				(row.quota_bytes > 0 || row.max_mailboxes > 0),
+		);
 
 	return (
 		<>
@@ -456,9 +486,46 @@ export default function MailboxesPage() {
 							<Plus class="h-4 w-4" />
 							{t("admin.mailboxes.new")}
 						</Button>
+						<Show when={creatableAll().length > 0 && !creatable().length}>
+							<p class="mt-1 text-xs text-amber-700">
+								{t("admin.mailboxes.limitReached")}
+							</p>
+						</Show>
 					</Show>
 				}
 			/>
+			<Show when={summaries().length}>
+				<ul class="mb-4 space-y-1 text-sm text-neutral-600">
+					<For each={summaries()}>
+						{(row) => (
+							<li>
+								<span class="font-medium text-neutral-800" dir="ltr">
+									{row.name}
+								</span>
+								{": "}
+								<Show when={row.quota_bytes > 0}>
+									{t("admin.mailboxes.summary.quota", {
+										given: formatBytes(row.allocated_bytes),
+										quota: formatBytes(row.quota_bytes),
+										left: formatBytes(
+											Math.max(0, row.quota_bytes - row.allocated_bytes),
+										),
+									})}
+								</Show>
+								<Show when={row.quota_bytes > 0 && row.max_mailboxes > 0}>
+									{" · "}
+								</Show>
+								<Show when={row.max_mailboxes > 0}>
+									{t("admin.mailboxes.summary.count", {
+										count: String(row.mailbox_count),
+										max: String(row.max_mailboxes),
+									})}
+								</Show>
+							</li>
+						)}
+					</For>
+				</ul>
+			</Show>
 			<div class="mb-4 flex flex-wrap gap-2">
 				<Select
 					aria-label={t("admin.mailboxes.filterDomain")}
@@ -565,6 +632,11 @@ export default function MailboxesPage() {
 															) ||
 															canIn(
 																me,
+																"mailboxes.quota",
+																domainOf(mailbox.address),
+															) ||
+															canIn(
+																me,
 																"mailboxes.reset_password",
 																domainOf(mailbox.address),
 															)
@@ -611,6 +683,7 @@ export default function MailboxesPage() {
 			</Card>
 
 			<CreateMailboxDialog
+				canQuota={(name) => canIn(me, "mailboxes.quota", name)}
 				open={creating()}
 				onOpenChange={setCreating}
 				domains={creatable()}
@@ -622,6 +695,10 @@ export default function MailboxesPage() {
 				canUpdate={
 					editing() !== null &&
 					canIn(me, "mailboxes.update", domainOf(editing()?.address ?? ""))
+				}
+				canQuota={
+					editing() !== null &&
+					canIn(me, "mailboxes.quota", domainOf(editing()?.address ?? ""))
 				}
 				canReset={
 					editing() !== null &&

@@ -26,6 +26,17 @@ import { can } from "@/lib/admin/access";
 import { api, errorMessage } from "@/lib/admin/client";
 import type { PermissionInfo, Role } from "@/lib/admin/types";
 
+/** What a domain sub admin is made of (see applyDomainAdminTemplate). */
+const DOMAIN_ADMIN = [
+	"domains.read",
+	"mailboxes.read",
+	"mailboxes.create",
+	"mailboxes.update",
+	"mailboxes.quota",
+	"mailboxes.delete",
+	"mailboxes.reset_password",
+];
+
 /** The matrix: a role per row, a permission per column. */
 function RoleDialog(props: {
 	role: Role | "new" | null;
@@ -53,6 +64,16 @@ function RoleDialog(props: {
 			},
 		),
 	);
+
+	// A sub admin for one domain: its mailboxes and their quota, and a view of the
+	// domain. Only what the creator holds themselves can be ticked.
+	function applyDomainAdminTemplate() {
+		const held = (key: string) =>
+			props.permissions.some((permission) => permission.key === key) &&
+			can(me, key);
+		if (!name().trim()) setName(t("admin.roles.template.domainAdminName"));
+		setPicked(new Set(DOMAIN_ADMIN.filter(held)));
+	}
 
 	function toggle(key: string, on: boolean) {
 		const next = new Set(picked());
@@ -97,6 +118,11 @@ function RoleDialog(props: {
 							onInput={(event) => setName(event.currentTarget.value)}
 						/>
 					</div>
+					<Show when={!existing()}>
+						<Button variant="outline" onClick={applyDomainAdminTemplate}>
+							{t("admin.roles.template.domainAdmin")}
+						</Button>
+					</Show>
 					<div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
 						<For each={props.permissions}>
 							{(permission) => {

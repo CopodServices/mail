@@ -33,6 +33,8 @@ pub const PERMISSIONS: &[PermissionInfo] = &[
     p("mailboxes.read", true),
     p("mailboxes.create", true),
     p("mailboxes.update", true),
+    // Dividing a domain's storage quota among its mailboxes, apart from other edits.
+    p("mailboxes.quota", true),
     p("mailboxes.delete", true),
     p("mailboxes.reset_password", true),
     p("roles.manage", true),

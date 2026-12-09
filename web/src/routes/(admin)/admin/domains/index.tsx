@@ -261,6 +261,11 @@ export default function DomainsPage() {
 													{domain.quota_bytes > 0
 														? ` / ${formatBytes(domain.quota_bytes)}`
 														: ` / ${t("admin.domains.limits.unlimited")}`}
+													<span class="block text-xs text-neutral-400">
+														{t("admin.domains.usedHint", {
+															used: formatBytes(domain.used_bytes),
+														})}
+													</span>
 												</Td>
 												<Td class="text-neutral-500">
 													{fmt.dateTime(domain.created_at)}

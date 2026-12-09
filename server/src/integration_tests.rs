@@ -3684,6 +3684,7 @@ async fn domain_limits_cap_mailboxes_and_the_quota_operators_divide() {
             "mailboxes.read",
             "mailboxes.create",
             "mailboxes.update",
+            "mailboxes.quota",
             "domains.update",
         ],
         false,
@@ -3710,6 +3711,15 @@ async fn domain_limits_cap_mailboxes_and_the_quota_operators_divide() {
             )
         }
     };
+    // An operator without mailboxes.quota edits other fields but never the quota.
+    let no_quota = make_key(
+        &db,
+        "lim-noquota",
+        &["mailboxes.read", "mailboxes.create", "mailboxes.update"],
+        false,
+        &[&domain],
+    )
+    .await;
     let dom = format!("/api/domains/{domain}");
 
     // The operator cannot set the domain's totals; the master can.
@@ -3815,6 +3825,41 @@ async fn domain_limits_cap_mailboxes_and_the_quota_operators_divide() {
         .await
         .0,
         StatusCode::OK
+    );
+    let a_path = format!("/api/mailboxes/a@{domain}");
+    assert_eq!(
+        call(
+            "PATCH",
+            a_path.clone(),
+            no_quota.clone(),
+            serde_json::json!({ "quota_bytes": 450 })
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            a_path,
+            no_quota,
+            serde_json::json!({ "display_name": "Ann" })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // At the mailbox cap even a creator is refused.
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("c", 1)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
     );
     // The domain cannot shrink below what is already handed out.
     assert_eq!(

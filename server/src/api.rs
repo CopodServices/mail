@@ -4265,6 +4265,11 @@ pub async fn create_mailbox(
     if quota < 0 {
         return Err(bad_request("quota_bytes must not be negative"));
     }
+    if quota > 0 {
+        principal
+            .require(&state, "mailboxes.quota", Some(&parsed.domain))
+            .await?;
+    }
     if let Some(domain) = repo::find_domain(&state.db, &parsed.domain)
         .await
         .map_err(db_error)?
@@ -4421,8 +4426,12 @@ pub async fn update_mailbox(
                 .require(&state, "mailboxes.reset_password", Some(domain))
                 .await?;
         }
-        if body.quota_bytes.is_some()
-            || body.active.is_some()
+        if body.quota_bytes.is_some() {
+            principal
+                .require(&state, "mailboxes.quota", Some(domain))
+                .await?;
+        }
+        if body.active.is_some()
             || body.signature.is_some()
             || body.display_name.is_some()
             || body.forward_to.is_some()
