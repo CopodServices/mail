@@ -5,7 +5,6 @@ import {
 	on,
 	onCleanup,
 	onMount,
-	children as resolveChildren,
 	Show,
 } from "solid-js";
 import {
@@ -28,7 +27,6 @@ import type { MessageSplitLayoutProps, SelectedMessage } from "./types";
 import { useTwoColumnReading } from "./use-two-column-reading";
 
 export function MessageSplitLayout(props: MessageSplitLayoutProps) {
-	const resolved = resolveChildren(() => props.children);
 	const [selectedMessages, setSelectedMessages] = createSignal<
 		SelectedMessage[]
 	>([]);
@@ -93,7 +91,7 @@ export function MessageSplitLayout(props: MessageSplitLayoutProps) {
 	onCleanup(() => sidebar.setForcedMinimal(false));
 
 	return (
-		<Show when={props.selectedMessageId} fallback={resolved()}>
+		<Show when={props.selectedMessageId} fallback={props.children}>
 			<div
 				ref={container}
 				class="h-full min-h-0 overflow-hidden lg:grid lg:transition-[grid-template-columns] lg:ease-in-out motion-reduce:transition-none"
@@ -177,7 +175,7 @@ export function MessageSplitLayout(props: MessageSplitLayoutProps) {
 						<section class="min-h-0 min-w-0 overflow-hidden bg-white flex flex-col h-full">
 							<Show
 								when={twoColumnReading() && selectedMessages().length > 0}
-								fallback={resolved()}
+								fallback={props.children}
 							>
 								<BulkMessageSelectionPane
 									folder={props.config.folder}

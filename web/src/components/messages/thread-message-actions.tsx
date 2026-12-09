@@ -26,6 +26,7 @@ import { getOwnAddressForMessage } from "@/components/messages/message-detail/ut
 import { MessageSourceDialog } from "@/components/messages/message-source-dialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { toggleMessageStar } from "./message-list-row-actions-utils";
 import type { ThreadMessageActionsProps } from "./thread-message-actions-types";
 
@@ -34,6 +35,12 @@ export function ThreadMessageActions(props: ThreadMessageActionsProps) {
 	const compose = useCompose();
 	const [starred, setStarred] = createSignal(props.message.starred);
 	const [moreOpen, setMoreOpen] = createSignal(false);
+	let moreMenu: HTMLDivElement | undefined;
+	useDismiss(
+		moreOpen,
+		() => setMoreOpen(false),
+		() => moreMenu,
+	);
 	const [sourceOpen, setSourceOpen] = createSignal(false);
 	const [pending, setPending] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
@@ -191,7 +198,7 @@ export function ThreadMessageActions(props: ThreadMessageActionsProps) {
 						<Reply class="h-4 w-4" />
 					</Button>
 				</Tooltip>
-				<div class="relative">
+				<div class="relative" ref={moreMenu}>
 					<Tooltip label={t("common.moreActions")}>
 						<Button
 							type="button"

@@ -29,6 +29,16 @@ const ROUTES = [
 	"/settings/clients",
 	"/settings/forwarding",
 	"/settings/spam",
+	"/admin",
+	"/admin/domains",
+	"/admin/mailboxes",
+	"/admin/queue",
+	"/admin/spam",
+	"/admin/audit",
+	"/admin/roles",
+	"/admin/admins",
+	"/admin/users",
+	"/admin/api-keys",
 ];
 
 const API = process.env.MAIL_API_URL ?? "http://127.0.0.1:8080";

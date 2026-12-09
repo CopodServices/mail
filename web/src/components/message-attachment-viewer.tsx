@@ -64,7 +64,7 @@ export function MessageAttachmentViewer(props: MessageAttachmentViewerProps) {
 		<Show when={props.attachment}>
 			{(attachment) => (
 				<Dialog open={props.open} onOpenChange={props.onOpenChange}>
-					<DialogContent class="flex h-[min(88vh,900px)] w-[min(1100px,calc(100vw-32px))] flex-col overflow-hidden">
+					<DialogContent class="flex h-[min(88vh,900px)] w-[min(1100px,calc(100vw-32px))] flex-col gap-4 overflow-hidden">
 						<DialogHeader class="shrink-0 pr-10">
 							<DialogTitle class="truncate">
 								{attachment().filename}

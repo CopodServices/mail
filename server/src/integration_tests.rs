@@ -10,7 +10,9 @@ use mailcore::relay::Relay;
 use mailcore::repo;
 use mailcore::store::MailStore;
 use migration::{Migrator, MigratorTrait};
-use sea_orm::{ActiveModelTrait, ColumnTrait, Database, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Database, DatabaseConnection, EntityTrait, QueryFilter, Set,
+};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -19,13 +21,57 @@ use uuid::Uuid;
 /// Wire-format CRLF, spelled as bytes so the file stays free of escapes.
 const CRLF: [u8; 2] = [13, 10];
 
+fn all_permissions() -> Vec<&'static str> {
+    mailcore::rbac::PERMISSIONS.iter().map(|p| p.key).collect()
+}
+
+/// Makes a role and an API key with it straight in the database; returns the token.
+async fn make_key(
+    db: &DatabaseConnection,
+    name: &str,
+    permissions: &[&str],
+    all_domains: bool,
+    domains: &[&str],
+) -> String {
+    let now = Utc::now();
+    let role = entity::role::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        name: Set(format!("{name}-{}", Uuid::now_v7().simple())),
+        permissions: Set(serde_json::json!(permissions)),
+        system: Set(false),
+        owner_user_id: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let (token, prefix) = crate::access::new_key();
+    entity::api_key::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        name: Set(name.to_string()),
+        prefix: Set(prefix),
+        key_hash: Set(crate::access::hash_key(&token)),
+        role_id: Set(role.id),
+        all_domains: Set(all_domains),
+        domains: Set(serde_json::json!(domains)),
+        created_by: Set(None),
+        created_at: Set(now),
+        last_used_at: Set(None),
+        revoked_at: Set(None),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    token
+}
+
 fn test_config() -> Config {
     Config {
         database_url: std::env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://cpod:cpod@localhost:5432/cpod".to_string()),
         session_secret: "test-session-secret".to_string(),
         session_cookie_secure: false,
-        api_key: None,
         server_port: 0,
         smtp_listen: "127.0.0.1:0".to_string(),
         submission_listen: "127.0.0.1:0".to_string(),
@@ -531,6 +577,7 @@ async fn a_blind_recipient_is_named_by_their_own_copy() {
     let blind = format!("blind@{domain}");
     let blind_box = repo::create_mailbox(&db, &blind, "secret").await.unwrap();
 
+    let api_token = make_key(&db, "it-all", &all_permissions(), true, &[]).await;
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
@@ -547,6 +594,7 @@ async fn a_blind_recipient_is_named_by_their_own_copy() {
         .oneshot(
             Request::builder()
                 .method("POST")
+                .header("authorization", format!("Bearer {api_token}"))
                 .uri("/api/send")
                 .header("content-type", "application/json")
                 .body(Body::from(
@@ -649,6 +697,7 @@ async fn sends_a_reply_with_its_conversation_headers() {
     let friend = format!("friend@{domain}");
     let friend_mailbox = repo::create_mailbox(&db, &friend, "secret").await.unwrap();
 
+    let api_token = make_key(&db, "it-all", &all_permissions(), true, &[]).await;
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
@@ -675,6 +724,7 @@ async fn sends_a_reply_with_its_conversation_headers() {
     let draft = call(
         Request::builder()
             .method("POST")
+            .header("authorization", format!("Bearer {api_token}"))
             .uri("/api/drafts")
             .header("content-type", "application/json")
             .body(Body::from(
@@ -703,6 +753,7 @@ async fn sends_a_reply_with_its_conversation_headers() {
     let sent = call(
         Request::builder()
             .method("POST")
+            .header("authorization", format!("Bearer {api_token}"))
             .uri("/api/send")
             .header("content-type", "application/json")
             .body(Body::from(
@@ -725,6 +776,7 @@ async fn sends_a_reply_with_its_conversation_headers() {
     let again = call(
         Request::builder()
             .method("POST")
+            .header("authorization", format!("Bearer {api_token}"))
             .uri("/api/send")
             .header("content-type", "application/json")
             .body(Body::from(
@@ -961,11 +1013,11 @@ async fn sessions_scope_a_mailbox_and_the_operator_key_manages_tenants() {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    let mut config = test_config();
-    config.api_key = Some("test-key-123".to_string());
-    let config = Arc::new(config);
+    let config = Arc::new(test_config());
 
     let db = Database::connect(&config.database_url).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let operator_key = make_key(&db, "it-operator", &all_permissions(), true, &[]).await;
     let store = MailStore::new(&config.s3).unwrap();
     let state = AppState {
         db: db.clone(),
@@ -1103,8 +1155,8 @@ async fn sessions_scope_a_mailbox_and_the_operator_key_manages_tenants() {
     assert_eq!(send(patch_mailbox(&alpha, true)).await.0, StatusCode::OK);
     assert_eq!(
         send(patch_mailbox(&beta, true)).await.0,
-        StatusCode::NOT_FOUND,
-        "another tenant mailbox is invisible"
+        StatusCode::FORBIDDEN,
+        "another mailbox is out of reach"
     );
 
     // The operator key still manages the tenant, including deactivation.
@@ -1112,7 +1164,7 @@ async fn sessions_scope_a_mailbox_and_the_operator_key_manages_tenants() {
         .method("PATCH")
         .uri(format!("/api/domains/{domain}"))
         .header("content-type", "application/json")
-        .header("authorization", "Bearer test-key-123")
+        .header("authorization", format!("Bearer {operator_key}"))
         .body(Body::from(
             serde_json::json!({ "active": false }).to_string(),
         ))
@@ -1825,6 +1877,7 @@ async fn preview_serves_only_renderable_attachments_inline() {
     Migrator::up(&db, None).await.expect("migrate");
     let store = MailStore::new(&config.s3).expect("object store");
 
+    let api_token = make_key(&db, "it-all", &all_permissions(), true, &[]).await;
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
@@ -1896,9 +1949,11 @@ async fn preview_serves_only_renderable_attachments_inline() {
 
     let fetch = |uri: String| {
         let app = crate::api::router(state.clone());
+        let api_token = api_token.clone();
         async move {
             let request = Request::builder()
                 .method("GET")
+                .header("authorization", format!("Bearer {api_token}"))
                 .uri(uri)
                 .body(Body::empty())
                 .unwrap();
@@ -1921,9 +1976,11 @@ async fn preview_serves_only_renderable_attachments_inline() {
 
     let detail = |uri: String| {
         let app = crate::api::router(state.clone());
+        let api_token = api_token.clone();
         async move {
             let request = Request::builder()
                 .method("GET")
+                .header("authorization", format!("Bearer {api_token}"))
                 .uri(uri)
                 .body(Body::empty())
                 .unwrap();
@@ -2108,6 +2165,7 @@ async fn deleting_a_mailbox_takes_its_messages_and_objects() {
     let key = format!("fixtures/{id}.eml");
     store.put(&key, b"message bytes".to_vec()).await.unwrap();
 
+    let api_token = make_key(&db, "it-all", &all_permissions(), true, &[]).await;
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
@@ -2122,6 +2180,7 @@ async fn deleting_a_mailbox_takes_its_messages_and_objects() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
+                .header("authorization", format!("Bearer {api_token}"))
                 .uri(format!("/api/mailboxes/{address}"))
                 .body(Body::empty())
                 .unwrap(),
@@ -2183,6 +2242,7 @@ async fn a_message_without_its_object_reads_as_gone() {
     )
     .await;
 
+    let api_token = make_key(&db, "it-all", &all_permissions(), true, &[]).await;
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
@@ -2197,6 +2257,7 @@ async fn a_message_without_its_object_reads_as_gone() {
         .oneshot(
             Request::builder()
                 .method("GET")
+                .header("authorization", format!("Bearer {api_token}"))
                 .uri(format!("/api/messages/{id}/raw"))
                 .body(Body::empty())
                 .unwrap(),
@@ -2648,13 +2709,16 @@ async fn operator_views_cover_stats_queue_and_domains() {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    let mut config = test_config();
-    config.api_key = Some("operator-key".to_string());
-    let config = Arc::new(config);
+    let config = Arc::new(test_config());
     let db = Database::connect(&config.database_url)
         .await
         .expect("connect");
     Migrator::up(&db, None).await.expect("migrate");
+    let operator_key: &'static str = Box::leak(
+        make_key(&db, "it-ops", &all_permissions(), true, &[])
+            .await
+            .into_boxed_str(),
+    );
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
@@ -2729,7 +2793,7 @@ async fn operator_views_cover_stats_queue_and_domains() {
             (status, body)
         }
     };
-    let key = Some("operator-key");
+    let key = Some(operator_key);
 
     // Every operator view is closed without the key.
     for path in ["/api/stats", "/api/queue", "/api/spam/engine"] {
@@ -2846,6 +2910,1055 @@ async fn operator_views_cover_stats_queue_and_domains() {
     let _ = repo::delete_mailbox(&db, &elsewhere.address).await;
     let _ = entity::domain::Entity::delete_many()
         .filter(entity::domain::Column::Name.is_in([domain, other]))
+        .exec(&db)
+        .await;
+}
+
+/// Roles and grants end to end: a sub admin works only inside their domains,
+/// cannot hand out more than they hold, API keys are least-privilege, and the
+/// last master is protected. Requires Postgres and MAIL_TEST_INTEGRATION=1.
+#[tokio::test]
+async fn rbac_scopes_sub_admins_and_blocks_escalation() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: MailStore::new(&config.s3).unwrap(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    crate::access::ensure_master_role(&db).await.unwrap();
+
+    let tag = Uuid::now_v7().simple().to_string();
+    let (d1, d2) = (format!("rbac1-{tag}.test"), format!("rbac2-{tag}.test"));
+    repo::ensure_domain(&db, &d1).await.unwrap();
+    repo::ensure_domain(&db, &d2).await.unwrap();
+    let (boss, user, outsider, owner) = (
+        format!("boss@{d1}"),
+        format!("user@{d1}"),
+        format!("other@{d2}"),
+        format!("owner@{d1}"),
+    );
+    for address in [&boss, &user, &outsider, &owner] {
+        repo::create_mailbox(&db, address, "secret").await.unwrap();
+    }
+    let master_key = make_key(&db, "rbac-master", &all_permissions(), true, &[]).await;
+
+    let call = |method: &'static str,
+                path: String,
+                auth: Option<String>,
+                body: Option<serde_json::Value>| {
+        let app = crate::api::router(state.clone());
+        async move {
+            let mut builder = Request::builder().method(method).uri(path);
+            if let Some(auth) = auth {
+                if let Some(token) = auth.strip_prefix("key:") {
+                    builder = builder.header("authorization", format!("Bearer {token}"));
+                } else if let Some(cookie) = auth.strip_prefix("session:") {
+                    let csrf = crate::session::cookie_value(cookie, crate::session::CSRF_COOKIE)
+                        .unwrap_or_default();
+                    builder = builder
+                        .header("cookie", cookie)
+                        .header("x-csrf-token", csrf);
+                }
+            }
+            let request = match body {
+                Some(body) => builder
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string())),
+                None => builder.body(Body::empty()),
+            }
+            .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let json: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, headers, json)
+        }
+    };
+    let login = |address: String| {
+        let call = &call;
+        async move {
+            let (status, headers, body) = call(
+                "POST",
+                "/api/session".into(),
+                None,
+                Some(serde_json::json!({ "address": address, "password": "secret" })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let cookies = headers
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .map(|value| value.split(';').next().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!("session:{cookies}")
+        }
+    };
+    let mk = Some(format!("key:{master_key}"));
+
+    // The master key defines "support" and grants it to the boss for d1 only.
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/roles".into(),
+        mk.clone(),
+        Some(serde_json::json!({
+            "name": format!("support-{tag}"),
+            "permissions": ["mailboxes.read", "mailboxes.create", "roles.manage", "admins.manage"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let support = body["data"]["id"].as_str().unwrap().to_string();
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/grants".into(),
+        mk.clone(),
+        Some(serde_json::json!({ "address": boss, "role_id": support, "domains": [d1] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // Admin area: anonymous 401, plain user 403, sub admin 200.
+    assert_eq!(
+        call("GET", "/api/admin/session".into(), None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let user_auth = Some(login(user.clone()).await);
+    assert_eq!(
+        call("GET", "/api/admin/session".into(), user_auth.clone(), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let boss_auth = Some(login(boss.clone()).await);
+    let (status, _, body) = call("GET", "/api/admin/session".into(), boss_auth.clone(), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["is_master"], false);
+
+    // Scoped reads and writes.
+    let (status, _, body) = call(
+        "GET",
+        format!("/api/mailboxes?domain={d1}"),
+        boss_auth.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains(&user));
+    assert_eq!(
+        call(
+            "GET",
+            format!("/api/mailboxes?domain={d2}"),
+            boss_auth.clone(),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call("GET", "/api/domains".into(), boss_auth.clone(), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let new_in = |domain: &str, name: &str| serde_json::json!({ "address": format!("{name}@{domain}"), "password": "secret-pass-1" });
+    let (status, _, body) = call(
+        "POST",
+        "/api/mailboxes".into(),
+        boss_auth.clone(),
+        Some(new_in(&d1, "fresh")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            boss_auth.clone(),
+            Some(new_in(&d2, "fresh"))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            "DELETE",
+            format!("/api/mailboxes/fresh@{d1}"),
+            boss_auth.clone(),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+        "support has no mailboxes.delete"
+    );
+
+    // Escalation attempts are refused.
+    let role_body = |name: &str, perms: &[&str]| serde_json::json!({ "name": format!("{name}-{tag}"), "permissions": perms });
+    for perms in [
+        vec!["mailboxes.delete"],
+        vec!["stats.read"],
+        vec!["mailboxes.read", "apikeys.manage"],
+    ] {
+        assert_eq!(
+            call(
+                "POST",
+                "/api/admin/roles".into(),
+                boss_auth.clone(),
+                Some(role_body("greedy", &perms))
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN,
+            "{perms:?}"
+        );
+    }
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/roles".into(),
+        boss_auth.clone(),
+        Some(role_body("helpdesk", &["mailboxes.read"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let helpdesk = body["data"]["id"].as_str().unwrap().to_string();
+    assert_eq!(body["data"]["editable"], true);
+
+    let grant = |address: &str, role: &str, all: bool, domains: &[&str]| serde_json::json!({ "address": address, "role_id": role, "all_domains": all, "domains": domains });
+    assert_eq!(
+        call(
+            "POST",
+            "/api/admin/grants".into(),
+            boss_auth.clone(),
+            Some(grant(&user, &helpdesk, false, &[&d2]))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+        "a domain outside the boss's own"
+    );
+    assert_eq!(
+        call(
+            "POST",
+            "/api/admin/grants".into(),
+            boss_auth.clone(),
+            Some(grant(&user, &helpdesk, true, &[]))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+        "all domains from a one-domain admin"
+    );
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/grants".into(),
+        boss_auth.clone(),
+        Some(grant(&user, &helpdesk, false, &[&d1])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let master_role = entity::role::Entity::find()
+        .filter(entity::role::Column::Name.eq("master"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        call(
+            "POST",
+            "/api/admin/grants".into(),
+            boss_auth.clone(),
+            Some(grant(&user, &master_role.id.to_string(), false, &[&d1]))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+        "the master role is out of reach"
+    );
+
+    // Widening an owned role, or editing one the boss does not own, is refused.
+    assert_eq!(
+        call(
+            "PUT",
+            format!("/api/admin/roles/{helpdesk}"),
+            boss_auth.clone(),
+            Some(role_body(
+                "helpdesk",
+                &["mailboxes.read", "mailboxes.delete"]
+            ))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            "PUT",
+            format!("/api/admin/roles/{support}"),
+            boss_auth.clone(),
+            Some(role_body("support", &["mailboxes.read"]))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+        "not the owner"
+    );
+    assert_eq!(
+        call(
+            "PUT",
+            format!("/api/admin/roles/{}", master_role.id),
+            mk.clone(),
+            Some(role_body("master", &["mailboxes.read"]))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT,
+        "the built-in role is immutable"
+    );
+
+    // API keys: the boss cannot make one; a master-made key is least-privilege
+    // and stops the moment it is revoked.
+    assert_eq!(
+        call(
+            "POST",
+            "/api/admin/api-keys".into(),
+            boss_auth.clone(),
+            Some(serde_json::json!({ "name": "x", "role_id": helpdesk, "domains": [d1] }))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/api-keys".into(),
+        mk.clone(),
+        Some(serde_json::json!({ "name": format!("svc-{tag}"), "role_id": helpdesk, "domains": [d1] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let token = body["data"]["token"].as_str().unwrap().to_string();
+    let key_id = body["data"]["id"].as_str().unwrap().to_string();
+    assert!(token.starts_with("cpk_"));
+    let key_auth = Some(format!("key:{token}"));
+    assert_eq!(
+        call(
+            "GET",
+            format!("/api/mailboxes?domain={d1}"),
+            key_auth.clone(),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            "GET",
+            format!("/api/mailboxes?domain={d2}"),
+            key_auth.clone(),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call("GET", "/api/messages".into(), key_auth.clone(), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN,
+        "no mail.access, no mail"
+    );
+    assert_eq!(
+        call("GET", "/api/stats".into(), key_auth.clone(), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            "DELETE",
+            format!("/api/admin/api-keys/{key_id}"),
+            mk.clone(),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(
+            "GET",
+            format!("/api/mailboxes?domain={d1}"),
+            key_auth.clone(),
+            None
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // The audit trail: the master reads it all, the boss (no audit.read) none.
+    let (status, _, body) =
+        call("GET", "/api/admin/audit?limit=200".into(), mk.clone(), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let actions: Vec<_> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["action"].as_str().unwrap_or("").to_string())
+        .collect();
+    for expected in [
+        "role.create",
+        "grant.create",
+        "apikey.create",
+        "apikey.revoke",
+        "mailbox.create",
+    ] {
+        assert!(
+            actions.iter().any(|a| a == expected),
+            "{expected} in {actions:?}"
+        );
+    }
+    assert_eq!(
+        call("GET", "/api/admin/audit".into(), boss_auth.clone(), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // The last master cannot be revoked, deleted or deactivated.
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/grants".into(),
+        mk.clone(),
+        Some(grant(&owner, &master_role.id.to_string(), true, &[])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let owner_grant = body["data"]["id"].as_str().unwrap().to_string();
+    // Other masters from earlier runs would make these succeed; start clean.
+    let others = entity::role_grant::Entity::find()
+        .filter(entity::role_grant::Column::RoleId.eq(master_role.id))
+        .all(&db)
+        .await
+        .unwrap();
+    if others.len() == 1 {
+        assert_eq!(
+            call(
+                "DELETE",
+                format!("/api/admin/grants/{owner_grant}"),
+                mk.clone(),
+                None
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            call(
+                "DELETE",
+                format!("/api/mailboxes/{owner}"),
+                mk.clone(),
+                None
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            call(
+                "PATCH",
+                format!("/api/mailboxes/{owner}"),
+                mk.clone(),
+                Some(serde_json::json!({ "active": false }))
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
+
+    // Clean up.
+    for address in [&boss, &user, &outsider, &owner, &format!("fresh@{d1}")] {
+        let _ = repo::delete_mailbox(&db, address).await;
+    }
+    let _ = entity::role::Entity::delete_many()
+        .filter(entity::role::Column::Name.like(format!("%-{tag}")))
+        .exec(&db)
+        .await;
+    let _ = entity::role::Entity::delete_many()
+        .filter(entity::role::Column::Name.starts_with("rbac-master-"))
+        .exec(&db)
+        .await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.is_in([d1, d2]))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn a_user_without_a_mailbox_administers_but_never_reads_mail() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: MailStore::new(&config.s3).unwrap(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    crate::access::ensure_master_role(&db).await.unwrap();
+    let tag = Uuid::now_v7().simple().to_string();
+    let domain = format!("nomail-{tag}.test");
+    let address = format!("holder@{domain}");
+    repo::create_mailbox(&db, &address, "mailbox-secret")
+        .await
+        .unwrap();
+    let master_key = make_key(&db, "nomail-master", &all_permissions(), true, &[]).await;
+
+    let call = |method: &'static str,
+                path: String,
+                auth: Option<(String, String)>,
+                body: Option<serde_json::Value>| {
+        let app = crate::api::router(state.clone());
+        async move {
+            let mut builder = Request::builder().method(method).uri(path);
+            if let Some((kind, value)) = auth {
+                if kind == "key" {
+                    builder = builder.header("authorization", format!("Bearer {value}"));
+                } else {
+                    let csrf = crate::session::cookie_value(&value, crate::session::CSRF_COOKIE)
+                        .unwrap_or_default();
+                    builder = builder.header("cookie", value).header("x-csrf-token", csrf);
+                }
+            }
+            let request = match body {
+                Some(body) => builder
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string())),
+                None => builder.body(Body::empty()),
+            }
+            .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let json: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, headers, json)
+        }
+    };
+    let sign_in = |who: String, password: String| {
+        let call = &call;
+        async move {
+            let (status, headers, body) = call(
+                "POST",
+                "/api/session".into(),
+                None,
+                Some(serde_json::json!({ "address": who, "password": password })),
+            )
+            .await;
+            let cookies = headers
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .map(|value| value.split(';').next().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+                .join("; ");
+            (status, ("session".to_string(), cookies), body)
+        }
+    };
+    let key = Some(("key".to_string(), master_key));
+
+    // A mailbox's owner exists from the start with no grant: no admin area.
+    let (status, mailbox_auth, body) = sign_in(address.clone(), "mailbox-secret".into()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "mailbox");
+    assert_eq!(
+        call(
+            "GET",
+            "/api/admin/session".into(),
+            Some(mailbox_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // The master key makes a user with no mailbox and grants it a small role.
+    let login = format!("ops-{tag}");
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/users".into(),
+        key.clone(),
+        Some(serde_json::json!({ "login": login, "password": "a-long-password" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/roles".into(),
+        key.clone(),
+        Some(serde_json::json!({ "name": format!("audit-{tag}"), "permissions": ["audit.read"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let role = body["data"]["id"].as_str().unwrap().to_string();
+
+    // Before any grant it signs in but has no admin access.
+    let (status, user_auth, body) = sign_in(login.clone(), "a-long-password".into()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "user");
+    assert!(body["data"]["mailbox_id"].is_null());
+    assert_eq!(
+        call(
+            "GET",
+            "/api/admin/session".into(),
+            Some(user_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        sign_in(login.clone(), "wrong-password".into()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (status, _, body) = call(
+        "POST",
+        "/api/admin/grants".into(),
+        key.clone(),
+        Some(serde_json::json!({ "address": login, "role_id": role, "all_domains": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, _, body) = call(
+        "GET",
+        "/api/admin/session".into(),
+        Some(user_auth.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        call(
+            "GET",
+            "/api/admin/audit".into(),
+            Some(user_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // Only what it was granted: no mailboxes, and never any mail.
+    assert_eq!(
+        call(
+            "GET",
+            "/api/mailboxes".into(),
+            Some(user_auth.clone()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call("GET", "/api/messages".into(), Some(user_auth.clone()), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // A mailbox's owner shares the mailbox password, and a reset applies everywhere.
+    repo::update_mailbox(
+        &db,
+        &address,
+        repo::MailboxUpdate {
+            password: Some("changed-secret".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sign_in(address.clone(), "mailbox-secret".into()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in(address.clone(), "changed-secret".into()).await.0,
+        StatusCode::OK
+    );
+
+    // Clean up.
+    let _ = repo::delete_mailbox(&db, &address).await;
+    let _ = entity::user::Entity::delete_many()
+        .filter(entity::user::Column::Login.eq(login))
+        .exec(&db)
+        .await;
+    let _ = entity::role::Entity::delete_many()
+        .filter(entity::role::Column::Name.like(format!("%-{tag}")))
+        .exec(&db)
+        .await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn domain_limits_cap_mailboxes_and_the_quota_operators_divide() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: MailStore::new(&config.s3).unwrap(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    let tag = Uuid::now_v7().simple().to_string();
+    let domain = format!("lim-{tag}.test");
+    repo::ensure_domain(&db, &domain).await.unwrap();
+    let master = make_key(&db, "lim-master", &all_permissions(), true, &[]).await;
+    // An operator may manage this domain's mailboxes but not set its limits.
+    let operator = make_key(
+        &db,
+        "lim-op",
+        &[
+            "mailboxes.read",
+            "mailboxes.create",
+            "mailboxes.update",
+            "domains.update",
+        ],
+        false,
+        &[&domain],
+    )
+    .await;
+
+    let call = |method: &'static str, path: String, token: String, body: serde_json::Value| {
+        let app = crate::api::router(state.clone());
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
+            )
+        }
+    };
+    let dom = format!("/api/domains/{domain}");
+
+    // The operator cannot set the domain's totals; the master can.
+    let limits = serde_json::json!({ "quota_bytes": 1000, "max_mailboxes": 2 });
+    assert_eq!(
+        call("PATCH", dom.clone(), operator.clone(), limits.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = call("PATCH", dom.clone(), master.clone(), limits).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["quota_bytes"], 1000);
+    assert_eq!(body["data"]["max_mailboxes"], 2);
+
+    let make = |name: &str, quota: i64| serde_json::json!({ "address": format!("{name}@{domain}"), "password": "secret", "quota_bytes": quota });
+    // A domain with a quota needs one on every mailbox, within what is left.
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("a", 0)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, body) = call(
+        "POST",
+        "/api/mailboxes".into(),
+        operator.clone(),
+        make("a", 600),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["data"]["quota_bytes"], 600);
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("b", 500)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            operator.clone(),
+            make("b", 400)
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    // The mailbox cap, and the quota is full.
+    assert_eq!(
+        call(
+            "POST",
+            "/api/mailboxes".into(),
+            master.clone(),
+            make("c", 1)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    // Resizing within the domain's quota works; past it does not.
+    let a = format!("/api/mailboxes/a@{domain}");
+    assert_eq!(
+        call(
+            "PATCH",
+            a.clone(),
+            operator.clone(),
+            serde_json::json!({ "quota_bytes": 700 })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            a.clone(),
+            operator.clone(),
+            serde_json::json!({ "quota_bytes": 0 })
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            a,
+            operator.clone(),
+            serde_json::json!({ "quota_bytes": 500 })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // The domain cannot shrink below what is already handed out.
+    assert_eq!(
+        call(
+            "PATCH",
+            dom.clone(),
+            master.clone(),
+            serde_json::json!({ "quota_bytes": 800 })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "PATCH",
+            dom,
+            master,
+            serde_json::json!({ "max_mailboxes": 1 })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    for name in ["a", "b"] {
+        let _ = repo::delete_mailbox(&db, &format!("{name}@{domain}")).await;
+    }
+    let _ = entity::role::Entity::delete_many()
+        .filter(entity::role::Column::Name.like("lim-%"))
+        .exec(&db)
+        .await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn enforces_the_domain_storage_quota() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url)
+        .await
+        .expect("connect");
+    Migrator::up(&db, None).await.expect("migrate");
+    let store = MailStore::new(&config.s3).expect("object store");
+
+    let domain = format!("quota-{}.example", Uuid::now_v7().simple());
+    repo::ensure_domain(&db, &domain).await.unwrap();
+    let address = format!("full@{domain}");
+    let mailbox = repo::create_mailbox(&db, &address, "secret").await.unwrap();
+    // The mailbox itself is unlimited; the domain is capped tiny.
+    repo::set_domain_limits(&db, &domain, Some(400), None)
+        .await
+        .unwrap();
+
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: store.clone(),
+        authenticator: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(smtp::serve(listener, state.clone(), Mode::Inbound));
+
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (read_half, mut write_half) = tokio::io::split(stream);
+    let mut reader = BufReader::new(read_half);
+
+    assert_eq!(read_reply(&mut reader).await, 220);
+    command(&mut write_half, "EHLO client.example.test").await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+
+    // A message larger than the quota is temp-failed and leaves nothing stored.
+    command(&mut write_half, "MAIL FROM:<sender@remote.test>").await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, &format!("RCPT TO:<{address}>")).await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, "DATA").await;
+    assert_eq!(read_reply(&mut reader).await, 354);
+    let filler = "x".repeat(600);
+    write_half
+        .write_all(&wire(&[
+            "From: Alice <alice@remote.test>",
+            "To: full",
+            "Subject: Too big",
+            "",
+            filler.as_str(),
+            ".",
+        ]))
+        .await
+        .unwrap();
+    write_half.flush().await.unwrap();
+    assert_eq!(read_reply(&mut reader).await, 451);
+    assert_eq!(repo::mailbox_usage_bytes(&db, mailbox.id).await.unwrap(), 0);
+
+    // A message that fits is accepted and adds to the usage.
+    command(&mut write_half, "MAIL FROM:<sender@remote.test>").await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, &format!("RCPT TO:<{address}>")).await;
+    assert_eq!(read_reply(&mut reader).await, 250);
+    command(&mut write_half, "DATA").await;
+    assert_eq!(read_reply(&mut reader).await, 354);
+    write_half
+        .write_all(&wire(&[
+            "From: Alice <alice@remote.test>",
+            "To: full",
+            "Subject: Fits",
+            "",
+            "hi",
+            ".",
+        ]))
+        .await
+        .unwrap();
+    write_half.flush().await.unwrap();
+    assert_eq!(read_reply(&mut reader).await, 250);
+    assert!(repo::mailbox_usage_bytes(&db, mailbox.id).await.unwrap() > 0);
+
+    command(&mut write_half, "QUIT").await;
+    assert_eq!(read_reply(&mut reader).await, 221);
+
+    // Clean up the fixtures.
+    let stored = message::Entity::find()
+        .filter(message::Column::MailboxId.eq(mailbox.id))
+        .all(&db)
+        .await
+        .unwrap();
+    for message in &stored {
+        let _ = store.delete(&message.storage_key).await;
+        let _ = repo::delete_message(&db, message.id).await;
+    }
+    let _ = repo::delete_mailbox(&db, &address).await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
         .exec(&db)
         .await;
 }

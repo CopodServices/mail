@@ -24,7 +24,10 @@ export default function LoginPage() {
 	// A visitor who already has a session goes straight to their mail.
 	onMount(() => {
 		void fetchSession().then((session) => {
-			if (session) navigate(DEFAULT_AFTER_LOGIN, { replace: true });
+			if (session)
+				navigate(session.kind === "user" ? "/admin" : DEFAULT_AFTER_LOGIN, {
+					replace: true,
+				});
 		});
 	});
 
@@ -34,10 +37,14 @@ export default function LoginPage() {
 		setBusy(true);
 		setError(null);
 		try {
-			await signIn(address().trim(), password());
-			navigate(safeNext(typeof params.next === "string" ? params.next : null), {
-				replace: true,
-			});
+			const session = await signIn(address().trim(), password());
+			// A user with no mailbox has no webmail: it lands in the admin area.
+			navigate(
+				session.kind === "user"
+					? "/admin"
+					: safeNext(typeof params.next === "string" ? params.next : null),
+				{ replace: true },
+			);
 		} catch (err) {
 			setError(
 				(err instanceof Error
@@ -67,7 +74,8 @@ export default function LoginPage() {
 						<Input
 							id="address"
 							name="address"
-							type="email"
+							type="text"
+							autocapitalize="none"
 							autocomplete="username"
 							required
 							value={address()}

@@ -81,6 +81,12 @@ pub async fn store_local_with_spam(
     if exceeds_quota(mailbox.used_bytes, stored_len, mailbox.quota_bytes) {
         bail!("mailbox {} is over its storage quota", mailbox.address);
     }
+    // The domain as a whole may be capped too: its mailboxes together cannot hold
+    // more than its quota, whatever each one's own quota says.
+    let (domain_quota, domain_used) = repo::domain_storage(&state.db, mailbox.domain_id).await?;
+    if exceeds_quota(domain_used, stored_len, domain_quota) {
+        bail!("domain {domain} is over its storage quota");
+    }
     state
         .store
         .put(&key, stored)

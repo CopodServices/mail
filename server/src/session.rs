@@ -16,6 +16,10 @@ pub struct Claims {
     pub sub: String,
     pub email: String,
     pub domain: String,
+    /// "user" for a sign-in with no mailbox (`sub` is then the user id);
+    /// absent for a mailbox session (`sub` is the mailbox id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub iat: i64,
     pub exp: i64,
 }
@@ -31,6 +35,26 @@ pub fn mint(secret: &str, mailbox_id: Uuid, email: &str, domain: &str) -> Result
         sub: mailbox_id.to_string(),
         email: email.to_string(),
         domain: domain.to_string(),
+        kind: None,
+        iat: now.timestamp(),
+        exp: (now + Duration::hours(SESSION_TTL_HOURS)).timestamp(),
+    };
+    Ok(encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )?)
+}
+
+/// Mints a session for a user who has no mailbox: it reaches the admin area
+/// and nothing of webmail.
+pub fn mint_user(secret: &str, user_id: Uuid, login: &str) -> Result<String> {
+    let now = Utc::now();
+    let claims = Claims {
+        sub: user_id.to_string(),
+        email: login.to_string(),
+        domain: String::new(),
+        kind: Some("user".to_string()),
         iat: now.timestamp(),
         exp: (now + Duration::hours(SESSION_TTL_HOURS)).timestamp(),
     };

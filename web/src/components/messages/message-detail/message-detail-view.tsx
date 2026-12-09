@@ -275,7 +275,7 @@ export function MessageDetailView(props: { messageId: string }) {
 							<Show
 								when={v().message.spamScore != null || v().message.spamSignals}
 							>
-								<div class="px-6">
+								<div class="px-6 pb-4">
 									<div class="mx-auto w-full max-w-[640px]">
 										<SpamScoreDetails
 											score={v().message.spamScore}

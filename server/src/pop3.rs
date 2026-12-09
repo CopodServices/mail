@@ -8,8 +8,8 @@
 use crate::state::AppState;
 use entity::mailbox;
 use mailcore::query::{self, FolderEntry};
+use mailcore::repo;
 use mailcore::stream::{Conn, InboundStream};
-use mailcore::{auth, repo};
 use std::collections::HashSet;
 use std::io;
 use std::net::SocketAddr;
@@ -246,7 +246,10 @@ impl Session {
         let Some(account) = found else {
             return self.err("[AUTH] Invalid credentials").await;
         };
-        if !auth::verify_password(&account.password_hash, password) {
+        if !repo::verify_mailbox_password(&self.state.db, &account, password)
+            .await
+            .map_err(io_err)?
+        {
             return self.err("[AUTH] Invalid credentials").await;
         }
         self.open(account).await

@@ -1,3 +1,4 @@
+use crate::access::{self, ClientIp};
 use crate::delivery;
 use crate::session;
 use crate::state::AppState;
@@ -12,6 +13,7 @@ use axum::routing::get;
 use entity::{contact, folder, message, message_flag, outbound_job, setting, template};
 use mailcore::policy::AuthOutcome;
 use mailcore::query;
+use mailcore::rbac::Access;
 use mailcore::{address, repo};
 use mailcore::{body, compose, store};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, NotSet, QueryFilter, QueryOrder, Set};
@@ -49,6 +51,7 @@ pub fn router(state: AppState) -> axum::Router {
         .merge(drafts_router())
         .merge(contacts_router())
         .merge(crate::operator::router())
+        .merge(crate::admin::router())
         .with_state(state)
         .split_for_parts();
 
@@ -172,39 +175,121 @@ pub struct SessionScope {
     pub domain: String,
 }
 
-/// The authenticated caller on a /api route: the operator (holding the API key,
-/// which manages every tenant) or a mailbox session limited to its own mail.
+/// An API key's identity and what its role and scope let it do.
+#[derive(Debug, Clone)]
+pub struct KeyScope {
+    pub name: String,
+    pub access: Access,
+}
+
+/// The authenticated caller on a /api route: a service API key (made in the
+/// admin area) or a mailbox session. A session reads its own mail; what either
+/// may administer is decided by its grants (see `mailcore::rbac`).
 #[derive(Debug, Clone)]
 pub enum Principal {
-    Operator,
+    Key(KeyScope),
     Mailbox(SessionScope),
+    /// A user with no mailbox: administers what its grants allow, reads no mail.
+    User(UserScope),
+}
+
+/// A signed-in user that has no mailbox.
+#[derive(Debug, Clone)]
+pub struct UserScope {
+    pub user_id: Uuid,
+    pub login: String,
 }
 
 impl Principal {
     pub fn scope(&self) -> Option<&SessionScope> {
         match self {
             Principal::Mailbox(scope) => Some(scope),
-            Principal::Operator => None,
+            Principal::Key(_) | Principal::User(_) => None,
         }
     }
 
-    /// The mailbox a session is limited to; None for the operator, who sees all.
+    /// The user that owns what this caller creates (roles, grants, keys).
+    pub async fn subject(&self, state: &AppState) -> Result<Option<Uuid>, ApiError> {
+        match self {
+            Principal::Key(_) => Ok(None),
+            Principal::User(user) => Ok(Some(user.user_id)),
+            Principal::Mailbox(scope) => access::user_of_mailbox(&state.db, scope.mailbox_id)
+                .await
+                .map_err(db_error),
+        }
+    }
+
+    /// The mailbox a session is limited to; None for a service key, which
+    /// reads across tenants like the old operator key did.
     pub fn mailbox_scope(&self) -> Option<Uuid> {
         self.scope().map(|scope| scope.mailbox_id)
     }
 
-    /// Admin operations (domains, mailbox lifecycle) are operator-only.
-    pub fn require_operator(&self) -> Result<(), ApiError> {
+    /// Who the audit trail names.
+    pub fn actor(&self) -> String {
         match self {
-            Principal::Operator => Ok(()),
-            Principal::Mailbox(_) => Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "Forbidden",
-                "This operation requires the operator API key",
-            )
-            .code("forbidden")),
+            Principal::Mailbox(scope) => scope.address.clone(),
+            Principal::User(user) => user.login.clone(),
+            Principal::Key(key) => format!("key:{}", key.name),
         }
     }
+
+    /// What the caller may administer. A session's grants are read from the
+    /// database each time, so a revoked grant stops working at once.
+    pub async fn access(&self, state: &AppState) -> Result<Access, ApiError> {
+        match self {
+            Principal::Key(key) => Ok(key.access.clone()),
+            Principal::Mailbox(scope) => access::load_mailbox_access(&state.db, scope.mailbox_id)
+                .await
+                .map_err(db_error),
+            Principal::User(user) => access::load_access(&state.db, user.user_id)
+                .await
+                .map_err(db_error),
+        }
+    }
+
+    /// Requires `permission` for `domain` (or everywhere, for a global-only one).
+    pub async fn require(
+        &self,
+        state: &AppState,
+        permission: &str,
+        domain: Option<&str>,
+    ) -> Result<Access, ApiError> {
+        let access = self.access(state).await?;
+        let allowed = match domain {
+            Some(domain) => access.has(permission, domain),
+            None => access.has_global(permission),
+        };
+        if allowed {
+            Ok(access)
+        } else {
+            Err(forbidden(permission))
+        }
+    }
+}
+
+/// Routes that administer the service rather than read a mailbox.
+fn is_management_path(path: &str) -> bool {
+    [
+        "/api/admin",
+        "/api/mailboxes",
+        "/api/domains",
+        "/api/stats",
+        "/api/queue",
+        "/api/spam/engine",
+        "/api/session",
+    ]
+    .iter()
+    .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+}
+
+pub fn forbidden(permission: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "Forbidden",
+        format!("This needs the {permission} permission"),
+    )
+    .code("forbidden")
 }
 
 impl FromRequestParts<AppState> for Principal {
@@ -214,21 +299,27 @@ impl FromRequestParts<AppState> for Principal {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        if let Some(key) = state.config.api_key.as_deref() {
-            let provided = bearer_token(parts);
-            if let Some(value) = provided
-                && constant_time_eq(value.as_bytes(), key.as_bytes())
-            {
-                return Ok(Principal::Operator);
+        if let Some(token) = bearer_token(parts)
+            && token.starts_with(access::KEY_PREFIX)
+        {
+            let Some((key, key_access)) =
+                access::load_key(&state.db, token).await.map_err(db_error)?
+            else {
+                return Err(unauthorized("Invalid or revoked API key"));
+            };
+            // A key reads and sends mail across tenants only when it was made
+            // with `mail.access`; the management routes need their own permissions.
+            if !key_access.has_global("mail.access") && !is_management_path(parts.uri.path()) {
+                return Err(forbidden("mail.access"));
             }
-            return session_principal(parts, state)?
-                .ok_or_else(|| unauthorized("Missing or invalid API key or session"));
+            access::touch_key(&state.db, &key).await;
+            return Ok(Principal::Key(KeyScope {
+                name: key.name,
+                access: key_access,
+            }));
         }
-
-        // No API key configured: an unauthenticated browser is the operator
-        // (the local development mode the client contract tests rely on), but a
-        // valid session cookie still narrows the caller to its own mailbox.
-        Ok(session_principal(parts, state)?.unwrap_or(Principal::Operator))
+        session_principal(parts, state)?
+            .ok_or_else(|| unauthorized("Missing or invalid API key or session"))
     }
 }
 
@@ -247,24 +338,9 @@ fn unauthorized(detail: &str) -> ApiError {
 
 /// Resolves a mailbox session from the session cookie and, for cookie-backed
 /// writes, enforces the double-submit CSRF token.
-///
-/// When no API key is configured the token is also accepted as a bearer token
-/// or a token query parameter, so a cross-origin dev server can sign in without
-/// a same-origin cookie; production uses the cookie.
 fn session_principal(parts: &Parts, state: &AppState) -> Result<Option<Principal>, ApiError> {
-    let (token, from_cookie) = match request_cookie(&parts.headers, session::SESSION_COOKIE) {
-        Some(token) => (token, true),
-        None if state.config.api_key.is_none() => {
-            let query = parts
-                .uri
-                .query()
-                .and_then(|query| query_value(query, "token"));
-            match bearer_token(parts).map(str::to_string).or(query) {
-                Some(token) => (token, false),
-                None => return Ok(None),
-            }
-        }
-        None => return Ok(None),
+    let Some(token) = request_cookie(&parts.headers, session::SESSION_COOKIE) else {
+        return Ok(None);
     };
 
     let Some(claims) = session::verify(&state.config.session_secret, &token) else {
@@ -273,8 +349,13 @@ fn session_principal(parts: &Parts, state: &AppState) -> Result<Option<Principal
     let Ok(mailbox_id) = Uuid::parse_str(&claims.sub) else {
         return Ok(None);
     };
+    let is_user = claims.kind.as_deref() == Some("user");
+    // A user with no mailbox never reaches mail, however it is asked.
+    if is_user && !is_management_path(parts.uri.path()) {
+        return Err(forbidden("a mailbox"));
+    }
 
-    if from_cookie && !matches!(parts.method.as_str(), "GET" | "HEAD" | "OPTIONS") {
+    if !matches!(parts.method.as_str(), "GET" | "HEAD" | "OPTIONS") {
         let expected = request_cookie(&parts.headers, session::CSRF_COOKIE).unwrap_or_default();
         let provided = parts
             .headers
@@ -289,6 +370,13 @@ fn session_principal(parts: &Parts, state: &AppState) -> Result<Option<Principal
             )
             .code("csrf"));
         }
+    }
+
+    if is_user {
+        return Ok(Some(Principal::User(UserScope {
+            user_id: mailbox_id,
+            login: claims.email,
+        })));
     }
 
     Ok(Some(Principal::Mailbox(SessionScope {
@@ -306,12 +394,11 @@ fn request_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     session::cookie_value(header, name)
 }
 
-/// Reads one value out of a URL query string.
-fn query_value(query: &str, name: &str) -> Option<String> {
-    query.split('&').find_map(|pair| {
-        let (key, value) = pair.split_once('=')?;
-        (key == name).then(|| value.to_string())
-    })
+/// The domain part of an address (the whole string when it has no `@`).
+pub fn domain_of(address: &str) -> &str {
+    address
+        .rsplit_once('@')
+        .map_or(address, |(_, domain)| domain)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -334,13 +421,28 @@ pub struct SessionRequest {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SessionResponse {
-    pub mailbox_id: Uuid,
+    /// Absent for a user who has no mailbox.
+    pub mailbox_id: Option<Uuid>,
+    /// The mailbox address, or the login of a user without a mailbox.
     pub address: String,
     pub domain: String,
+    /// "mailbox", or "user" for a sign-in that reaches the admin area only.
+    pub kind: &'static str,
 }
 
-/// Signs a mailbox in: the password is checked against the stored argon2 hash,
-/// then an httpOnly session cookie and a readable CSRF cookie are set.
+fn mailbox_response(mailbox: &entity::mailbox::Model) -> SessionResponse {
+    SessionResponse {
+        mailbox_id: Some(mailbox.id),
+        address: mailbox.address.clone(),
+        domain: domain_of(&mailbox.address).to_string(),
+        kind: "mailbox",
+    }
+}
+
+/// Signs in: a mailbox address, or the login of a user. A user linked to a
+/// mailbox signs in with the mailbox password and gets the mailbox session;
+/// a user with no mailbox uses its own password and reaches the admin area
+/// only. An httpOnly session cookie and a readable CSRF cookie are set.
 #[utoipa::path(
     post,
     path = "/api/session",
@@ -355,39 +457,77 @@ pub async fn create_session(
     State(state): State<AppState>,
     Json(body): Json<SessionRequest>,
 ) -> Result<Response, ApiError> {
-    let Some(mailbox) = repo::find_active_mailbox(&state.db, &body.address)
+    let wrong = || unauthorized("Wrong address or password");
+    let mut mailbox = repo::find_active_mailbox(&state.db, &body.address)
         .await
-        .map_err(db_error)?
-    else {
-        return Err(unauthorized("Wrong address or password"));
-    };
-    if !mailcore::auth::verify_password(&mailbox.password_hash, &body.password) {
-        return Err(unauthorized("Wrong address or password"));
+        .map_err(db_error)?;
+    let mut standalone: Option<entity::user::Model> = None;
+    if mailbox.is_none() {
+        let login = body.address.trim().to_ascii_lowercase();
+        let Some(found) = entity::user::Entity::find()
+            .filter(entity::user::Column::Login.eq(login))
+            .filter(entity::user::Column::Active.eq(true))
+            .one(&state.db)
+            .await
+            .map_err(db_error)?
+        else {
+            return Err(wrong());
+        };
+        match access::mailbox_of_user(&state.db, found.id)
+            .await
+            .map_err(db_error)?
+        {
+            Some(linked) => {
+                mailbox = repo::find_active_mailbox(&state.db, &linked.address)
+                    .await
+                    .map_err(db_error)?;
+                if mailbox.is_none() {
+                    return Err(wrong());
+                }
+            }
+            None => standalone = Some(found),
+        }
     }
-
-    let domain = mailbox
-        .address
-        .rsplit_once('@')
-        .map(|(_, domain)| domain.to_string())
-        .unwrap_or_default();
-    let token = session::mint(
-        &state.config.session_secret,
-        mailbox.id,
-        &mailbox.address,
-        &domain,
-    )
-    .map_err(internal)?;
     let secure = state.config.session_cookie_secure;
+    let (token, data) = match (mailbox, standalone) {
+        (Some(mailbox), _) => {
+            if !repo::verify_mailbox_password(&state.db, &mailbox, &body.password)
+                .await
+                .map_err(db_error)?
+            {
+                return Err(wrong());
+            }
+            let domain = domain_of(&mailbox.address).to_string();
+            let token = session::mint(
+                &state.config.session_secret,
+                mailbox.id,
+                &mailbox.address,
+                &domain,
+            )
+            .map_err(internal)?;
+            (token, mailbox_response(&mailbox))
+        }
+        (None, Some(user)) => {
+            if !mailcore::auth::verify_password(&user.password_hash, &body.password) {
+                return Err(wrong());
+            }
+            let token = session::mint_user(&state.config.session_secret, user.id, &user.login)
+                .map_err(internal)?;
+            (
+                token,
+                SessionResponse {
+                    mailbox_id: None,
+                    address: user.login,
+                    domain: String::new(),
+                    kind: "user",
+                },
+            )
+        }
+        (None, None) => return Err(wrong()),
+    };
 
     Ok(with_cookies(
-        Json(DataResponse {
-            data: SessionResponse {
-                mailbox_id: mailbox.id,
-                address: mailbox.address.clone(),
-                domain,
-            },
-        })
-        .into_response(),
+        Json(DataResponse { data }).into_response(),
         [
             session::session_cookie(&token, secure),
             session::csrf_cookie(&session::csrf_token(), secure),
@@ -395,19 +535,29 @@ pub async fn create_session(
     ))
 }
 
-/// The mailbox behind the current session, or null for the operator API key.
+/// Who is signed in: a mailbox, or a user without one. Null for an API key.
 #[utoipa::path(
     get,
     path = "/api/session",
     tag = "session",
-    responses((status = 200, description = "The signed-in mailbox", body = DataResponse<Option<SessionResponse>>))
+    responses((status = 200, description = "The signed-in identity", body = DataResponse<Option<SessionResponse>>))
 )]
 pub async fn get_session(principal: Principal) -> Response {
-    let data = principal.scope().map(|scope| SessionResponse {
-        mailbox_id: scope.mailbox_id,
-        address: scope.address.clone(),
-        domain: scope.domain.clone(),
-    });
+    let data = match &principal {
+        Principal::Mailbox(scope) => Some(SessionResponse {
+            mailbox_id: Some(scope.mailbox_id),
+            address: scope.address.clone(),
+            domain: scope.domain.clone(),
+            kind: "mailbox",
+        }),
+        Principal::User(user) => Some(SessionResponse {
+            mailbox_id: None,
+            address: user.login.clone(),
+            domain: String::new(),
+            kind: "user",
+        }),
+        Principal::Key(_) => None,
+    };
     Json(DataResponse { data }).into_response()
 }
 
@@ -838,6 +988,16 @@ pub struct DomainResponse {
     pub name: String,
     pub active: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// How many mailboxes the domain holds (filled in on the list only).
+    pub mailbox_count: i64,
+    /// Storage the domain's mailboxes may be given in total (0 for unlimited).
+    pub quota_bytes: i64,
+    /// Mailboxes the domain may hold (0 for unlimited).
+    pub max_mailboxes: i32,
+    /// Quota already handed out to its mailboxes (filled in on the list only).
+    pub allocated_bytes: i64,
+    /// Bytes its mailboxes hold now (filled in on the list only).
+    pub used_bytes: i64,
 }
 
 impl From<entity::domain::Model> for DomainResponse {
@@ -847,20 +1007,57 @@ impl From<entity::domain::Model> for DomainResponse {
             name: model.name,
             active: model.active,
             created_at: model.created_at,
+            mailbox_count: 0,
+            quota_bytes: model.quota_bytes,
+            max_mailboxes: model.max_mailboxes,
+            allocated_bytes: 0,
+            used_bytes: 0,
         }
     }
 }
 
+/// Refuses a mailbox quota that would take the domain past its own quota. With
+/// a domain quota set, every mailbox needs a quota of its own (0 = unlimited
+/// would escape the cap).
+fn check_domain_quota(
+    domain: &entity::domain::Model,
+    allocated_by_others: i64,
+    quota: i64,
+) -> Result<(), ApiError> {
+    if domain.quota_bytes <= 0 {
+        return Ok(());
+    }
+    if quota <= 0 {
+        return Err(bad_request(
+            "This domain has a quota, so the mailbox needs one too",
+        ));
+    }
+    if allocated_by_others + quota > domain.quota_bytes {
+        let left = (domain.quota_bytes - allocated_by_others).max(0);
+        return Err(conflict(format!(
+            "Only {left} bytes of the domain quota are left to give"
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateDomainRequest {
-    /// Operator only: activate or deactivate the whole tenant.
-    pub active: bool,
+    /// Activate or deactivate the whole tenant.
+    pub active: Option<bool>,
+    /// Storage quota for the whole domain in bytes (0 for unlimited); needs `domains.limits`.
+    pub quota_bytes: Option<i64>,
+    /// Mailbox cap (0 for unlimited); needs `domains.limits`.
+    pub max_mailboxes: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateMailbox {
     pub address: String,
     pub password: String,
+    /// Storage quota in bytes (0 or absent for unlimited).
+    #[serde(default)]
+    pub quota_bytes: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -3971,8 +4168,10 @@ pub async fn cancel_scheduled_send(
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 pub struct MailboxListQuery {
-    /// Operator only: list the mailboxes of one domain.
+    /// List the mailboxes of one domain (needs `mailboxes.read` for it).
     pub domain: Option<String>,
+    /// List every mailbox the caller may manage, not only its own.
+    pub managed: Option<bool>,
 }
 
 #[utoipa::path(
@@ -3987,23 +4186,43 @@ pub async fn list_mailboxes(
     principal: Principal,
     Query(query): Query<MailboxListQuery>,
 ) -> Result<Response, ApiError> {
-    // A session sees only its own mailbox; the operator sees every tenant's, or
-    // one domain's when it asks for it.
+    // A session sees only its own mailbox unless it asks for the ones it may
+    // manage; a service key always lists what its grants allow.
     let domain = query
         .domain
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty());
-    let mailboxes = match (principal.scope(), domain) {
-        (Some(scope), _) => repo::find_mailbox(&state.db, &scope.address)
+    let managed = query.managed.unwrap_or(false) || domain.is_some();
+    let mailboxes = match principal.scope() {
+        Some(scope) if !managed => repo::find_mailbox(&state.db, &scope.address)
             .await
             .map_err(db_error)?
             .into_iter()
             .collect(),
-        (None, Some(name)) => repo::list_mailboxes_in_domain(&state.db, name)
-            .await
-            .map_err(db_error)?,
-        (None, None) => repo::list_mailboxes(&state.db).await.map_err(db_error)?,
+        _ => {
+            let access = principal.access(&state).await?;
+            let allowed = access.scope("mailboxes.read");
+            if allowed.is_empty() {
+                return Err(forbidden("mailboxes.read"));
+            }
+            match domain {
+                Some(name) => {
+                    if !allowed.contains(name) {
+                        return Err(forbidden("mailboxes.read"));
+                    }
+                    repo::list_mailboxes_in_domain(&state.db, name)
+                        .await
+                        .map_err(db_error)?
+                }
+                None => repo::list_mailboxes(&state.db)
+                    .await
+                    .map_err(db_error)?
+                    .into_iter()
+                    .filter(|mailbox| allowed.contains(domain_of(&mailbox.address)))
+                    .collect(),
+            }
+        }
     };
     // The running total kept on each mailbox row answers this without a query.
     let payload = mailboxes
@@ -4030,20 +4249,64 @@ pub async fn list_mailboxes(
 pub async fn create_mailbox(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Json(body): Json<CreateMailbox>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
-    if address::parse(&body.address).is_none() {
+    let Some(parsed) = address::parse(&body.address) else {
         return Err(bad_request("Invalid email address"));
-    }
+    };
+    principal
+        .require(&state, "mailboxes.create", Some(&parsed.domain))
+        .await?;
     if body.password.is_empty() {
         return Err(bad_request("Password must not be empty"));
     }
+    let quota = body.quota_bytes.unwrap_or(0);
+    if quota < 0 {
+        return Err(bad_request("quota_bytes must not be negative"));
+    }
+    if let Some(domain) = repo::find_domain(&state.db, &parsed.domain)
+        .await
+        .map_err(db_error)?
+    {
+        let (count, allocated) = repo::domain_allocation(&state.db, domain.id, None)
+            .await
+            .map_err(db_error)?;
+        if domain.max_mailboxes > 0 && count >= i64::from(domain.max_mailboxes) {
+            return Err(conflict(format!(
+                "This domain is limited to {} mailboxes",
+                domain.max_mailboxes
+            )));
+        }
+        check_domain_quota(&domain, allocated, quota)?;
+    }
 
-    let mailbox = repo::create_mailbox(&state.db, &body.address, &body.password)
+    let mut mailbox = repo::create_mailbox(&state.db, &body.address, &body.password)
         .await
         .map_err(|err| conflict(err.to_string()))?;
+    if quota > 0 {
+        mailbox = repo::update_mailbox(
+            &state.db,
+            &mailbox.address,
+            repo::MailboxUpdate {
+                quota_bytes: Some(quota),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(db_error)?
+        .unwrap_or(mailbox);
+    }
 
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "mailbox.create",
+        &mailbox.address,
+        None,
+    )
+    .await;
     let response = MailboxResponse::load(mailbox);
     Ok((StatusCode::CREATED, Json(DataResponse { data: response })).into_response())
 }
@@ -4060,16 +4323,29 @@ pub async fn create_mailbox(
 pub async fn delete_mailbox(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(address): Path<String>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal
+        .require(&state, "mailboxes.delete", Some(domain_of(&address)))
+        .await?;
     let Some(mailbox) = repo::find_mailbox(&state.db, &address)
         .await
         .map_err(db_error)?
     else {
         return Err(not_found("Unknown mailbox"));
     };
+    crate::admin::protect_last_master_mailbox(&state, &mailbox).await?;
     purge_mailbox(&state, &mailbox).await?;
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "mailbox.delete",
+        &mailbox.address,
+        None,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -4120,6 +4396,7 @@ async fn purge_mailbox(state: &AppState, mailbox: &entity::mailbox::Model) -> Re
 pub async fn update_mailbox(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(address): Path<String>,
     Json(body): Json<UpdateMailboxRequest>,
 ) -> Result<Response, ApiError> {
@@ -4129,20 +4406,55 @@ pub async fn update_mailbox(
     {
         return Err(bad_request("quota_bytes must not be negative"));
     }
-    if let Some(scope) = principal.scope() {
-        // A session may only edit its own mailbox, and only its sender identity.
-        if address != scope.address {
-            return Err(not_found("Unknown mailbox"));
+    // Changing your own signature, display name or forwarding needs nothing
+    // more than the session; anything else is an admin act on that domain.
+    let own_identity_only = principal
+        .scope()
+        .is_some_and(|scope| scope.address == address)
+        && body.password.is_none()
+        && body.quota_bytes.is_none()
+        && body.active.is_none();
+    if !own_identity_only {
+        let domain = domain_of(&address);
+        if body.password.is_some() {
+            principal
+                .require(&state, "mailboxes.reset_password", Some(domain))
+                .await?;
         }
-        if body.password.is_some() || body.quota_bytes.is_some() || body.active.is_some() {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "Forbidden",
-                "A session may only change its own signature, display name and forwarding address",
-            )
-            .code("forbidden"));
+        if body.quota_bytes.is_some()
+            || body.active.is_some()
+            || body.signature.is_some()
+            || body.display_name.is_some()
+            || body.forward_to.is_some()
+        {
+            principal
+                .require(&state, "mailboxes.update", Some(domain))
+                .await?;
         }
     }
+    if let Some(quota) = body.quota_bytes
+        && let Some(target) = repo::find_mailbox(&state.db, &address)
+            .await
+            .map_err(db_error)?
+        && let Some(domain) = entity::domain::Entity::find_by_id(target.domain_id)
+            .one(&state.db)
+            .await
+            .map_err(db_error)?
+    {
+        let (_, allocated) = repo::domain_allocation(&state.db, domain.id, Some(target.id))
+            .await
+            .map_err(db_error)?;
+        check_domain_quota(&domain, allocated, quota)?;
+    }
+    if body.active == Some(false)
+        && let Some(target) = repo::find_mailbox(&state.db, &address)
+            .await
+            .map_err(db_error)?
+    {
+        crate::admin::protect_last_master(&state, target.user_id).await?;
+    }
+    let (body_password_changed, body_quota, body_active) =
+        (body.password.is_some(), body.quota_bytes, body.active);
     // A forwarding address is stored normalised; an empty one turns it off.
     let forward_to = match body.forward_to {
         None => None,
@@ -4173,6 +4485,21 @@ pub async fn update_mailbox(
     .await
     .map_err(db_error)?
     .ok_or_else(|| not_found("Unknown mailbox"))?;
+    if !own_identity_only {
+        access::audit(
+            &state.db,
+            &principal.actor(),
+            ip.as_deref(),
+            "mailbox.update",
+            &updated.address,
+            Some(serde_json::json!({
+                "password": body_password_changed,
+                "quota_bytes": body_quota,
+                "active": body_active,
+            })),
+        )
+        .await;
+    }
     let response = MailboxResponse::load(updated);
     Ok(Json(DataResponse { data: response }).into_response())
 }
@@ -4191,9 +4518,43 @@ pub async fn list_domains(
     State(state): State<AppState>,
     principal: Principal,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    let access = principal.access(&state).await?;
+    let allowed = access.scope("domains.read");
+    if allowed.is_empty() {
+        return Err(forbidden("domains.read"));
+    }
     let domains = repo::list_domains(&state.db).await.map_err(db_error)?;
-    let payload = domains.into_iter().map(DomainResponse::from).collect();
+    let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut given: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut held: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for mailbox in repo::list_mailboxes(&state.db).await.map_err(db_error)? {
+        let key = domain_of(&mailbox.address).to_ascii_lowercase();
+        *given.entry(key.clone()).or_default() += mailbox.quota_bytes;
+        *held.entry(key.clone()).or_default() += mailbox.used_bytes;
+        *counts.entry(key).or_default() += 1;
+    }
+    let payload = domains
+        .into_iter()
+        .filter(|domain| allowed.contains(&domain.name))
+        .map(|domain| {
+            let count = counts
+                .get(&domain.name.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(0);
+            let allocated = given
+                .get(&domain.name.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(0);
+            let mut response = DomainResponse::from(domain);
+            response.mailbox_count = count;
+            response.allocated_bytes = allocated;
+            response.used_bytes = held
+                .get(&response.name.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(0);
+            response
+        })
+        .collect();
     Ok(ListResponse::new(payload).into_response())
 }
 
@@ -4207,9 +4568,10 @@ pub async fn list_domains(
 pub async fn create_domain(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Json(body): Json<CreateDomain>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal.require(&state, "domains.create", None).await?;
     let name = body.name.trim().to_ascii_lowercase();
     if name.is_empty() || !name.contains('.') {
         return Err(bad_request("Invalid domain name"));
@@ -4218,6 +4580,15 @@ pub async fn create_domain(
     let domain = repo::ensure_domain(&state.db, &name)
         .await
         .map_err(internal)?;
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "domain.create",
+        &name,
+        None,
+    )
+    .await;
 
     Ok((
         StatusCode::CREATED,
@@ -4243,7 +4614,9 @@ pub async fn get_domain(
     principal: Principal,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal
+        .require(&state, "domains.read", Some(&name))
+        .await?;
     let domain = repo::find_domain(&state.db, &name)
         .await
         .map_err(db_error)?
@@ -4270,14 +4643,81 @@ pub async fn get_domain(
 pub async fn update_domain(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(name): Path<String>,
     Json(body): Json<UpdateDomainRequest>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
-    let domain = repo::set_domain_active(&state.db, &name, body.active)
+    if body.active.is_some() {
+        principal
+            .require(&state, "domains.update", Some(&name))
+            .await?;
+    }
+    let limits = body.quota_bytes.is_some() || body.max_mailboxes.is_some();
+    if limits {
+        // The domain's own totals are set by the master side, not by its operators.
+        principal.require(&state, "domains.limits", None).await?;
+    }
+    if body.active.is_none() && !limits {
+        return Err(bad_request("Nothing to change"));
+    }
+    if body.quota_bytes.is_some_and(|value| value < 0)
+        || body.max_mailboxes.is_some_and(|value| value < 0)
+    {
+        return Err(bad_request("Limits must not be negative"));
+    }
+    let existing = repo::find_domain(&state.db, &name)
         .await
         .map_err(db_error)?
         .ok_or_else(|| not_found("Unknown domain"))?;
+    if limits {
+        let (count, allocated) = repo::domain_allocation(&state.db, existing.id, None)
+            .await
+            .map_err(db_error)?;
+        if let Some(quota) = body.quota_bytes
+            && quota > 0
+            && quota < allocated
+        {
+            return Err(conflict(format!(
+                "{allocated} bytes are already given to its mailboxes; lower theirs first"
+            )));
+        }
+        if let Some(max) = body.max_mailboxes
+            && max > 0
+            && i64::from(max) < count
+        {
+            return Err(conflict(format!(
+                "The domain already has {count} mailboxes"
+            )));
+        }
+        repo::set_domain_limits(&state.db, &name, body.quota_bytes, body.max_mailboxes)
+            .await
+            .map_err(db_error)?;
+    }
+    let mut domain = existing;
+    if let Some(active) = body.active {
+        domain = repo::set_domain_active(&state.db, &name, active)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| not_found("Unknown domain"))?;
+    } else {
+        domain = repo::find_domain(&state.db, &name)
+            .await
+            .map_err(db_error)?
+            .unwrap_or(domain);
+    }
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "domain.update",
+        &domain.name,
+        Some(serde_json::json!({
+            "active": body.active,
+            "quota_bytes": body.quota_bytes,
+            "max_mailboxes": body.max_mailboxes,
+        })),
+    )
+    .await;
     Ok(Json(DataResponse {
         data: DomainResponse::from(domain),
     })
@@ -4296,9 +4736,13 @@ pub async fn update_domain(
 pub async fn delete_domain(
     State(state): State<AppState>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
-    principal.require_operator()?;
+    principal
+        .require(&state, "domains.delete", Some(&name))
+        .await?;
+    crate::admin::protect_last_master_in_domain(&state, &name).await?;
     if repo::find_domain(&state.db, &name)
         .await
         .map_err(db_error)?
@@ -4317,6 +4761,15 @@ pub async fn delete_domain(
     repo::delete_domain(&state.db, &name)
         .await
         .map_err(db_error)?;
+    access::audit(
+        &state.db,
+        &principal.actor(),
+        ip.as_deref(),
+        "domain.delete",
+        &name,
+        None,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

@@ -9,6 +9,7 @@ pub mod meta;
 pub mod policy;
 pub mod query;
 pub mod queue;
+pub mod rbac;
 pub mod relay;
 pub mod repo;
 pub mod spam;

@@ -302,7 +302,10 @@ impl Session {
             }
         };
 
-        if !mailcore::auth::verify_password(&mailbox.password_hash, &password) {
+        let verified = repo::verify_mailbox_password(&self.state.db, &mailbox, &password)
+            .await
+            .unwrap_or(false);
+        if !verified {
             return self.reply(535, 5, 7, 8, "Authentication failed").await;
         }
 

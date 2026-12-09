@@ -40,6 +40,19 @@ pub async fn check(
     }
 }
 
+/// A real listing answers in 127.0.0.0/24-style space; 127.255.255.x is the
+/// list operator's error code (open resolver, query limit, wrong zone), never a
+/// verdict on the address.
+fn is_listing(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 127 && !(o[1] == 255 && o[2] == 255)
+        }
+        std::net::IpAddr::V6(_) => false,
+    }
+}
+
 async fn listed(resolver: &TokioResolver, name: &str, state: &StateStore) -> bool {
     // A Redis cache absorbs the repeated lookups for the same peer or domain;
     // hits live an hour, misses five minutes.
@@ -48,7 +61,7 @@ async fn listed(resolver: &TokioResolver, name: &str, state: &StateStore) -> boo
         return cached == "1";
     }
     let hit = match resolver.lookup_ip(name).await {
-        Ok(lookup) => lookup.iter().next().is_some(),
+        Ok(lookup) => lookup.iter().any(is_listing),
         Err(_) => return false,
     };
     state
@@ -89,6 +102,15 @@ fn zone_tag(zone: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_answers_exclude_operator_error_codes() {
+        assert!(is_listing("127.0.0.2".parse().unwrap()));
+        assert!(is_listing("127.0.1.5".parse().unwrap()));
+        assert!(!is_listing("127.255.255.254".parse().unwrap()));
+        assert!(!is_listing("127.255.255.252".parse().unwrap()));
+        assert!(!is_listing("203.0.113.1".parse().unwrap()));
+    }
 
     #[test]
     fn reverses_ipv4() {

@@ -30,6 +30,11 @@ export function SessionGuard(props: ParentProps) {
 				let cancelled = false;
 				void fetchSession().then((session) => {
 					if (cancelled) return;
+					if (session?.kind === "user") {
+						// No mailbox, so no webmail: the admin area is all it has.
+						navigate("/admin", { replace: true });
+						return;
+					}
 					if (session) {
 						setSignedIn(true);
 						return;

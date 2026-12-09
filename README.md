@@ -107,10 +107,9 @@ Smoke test the inbound path (the .env seeds postmaster@example.test):
 
 ## HTTP API
 
-Callers are either the operator (Authorization: Bearer <API_KEY>, which manages
-every tenant) or a mailbox session from POST /api/session. Without an API key
-an unauthenticated caller is treated as the operator, which is how the local
-examples below run.
+Callers are either an API key (Authorization: Bearer cpk_..., made in the admin
+area at /admin) or a mailbox session from POST /api/session. See
+docs/mail-api.md for the permission model.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -166,7 +165,6 @@ the MTA's stored messages stay immutable.
 | DATABASE_URL | PostgreSQL connection for the mail database |
 | SESSION_SECRET | HS256 key for webmail session cookies |
 | SESSION_COOKIE_SECURE | Marks the session cookie Secure (default true) |
-| API_KEY | Operator bearer token: manages every tenant (empty disables auth) |
 | SMTP_LISTEN / SUBMISSION_LISTEN | Listener addresses (0.0.0.0:2525 / :2587) |
 | IMAP_LISTEN / POP3_LISTEN | Reader listener addresses; unset leaves that reader out entirely (0.0.0.0:993 / :995 in production, :1993 / :1995 locally) |
 | MAIL_HOSTNAME | EHLO name of this server |
@@ -180,9 +178,8 @@ the MTA's stored messages stay immutable.
 
 ## Multitenancy and authentication
 
-A tenant is a domain. Domains and mailboxes are created only through the
-operator API (Authorization: Bearer API_KEY); the web client has no admin
-surface. End users sign in with their mailbox address and password:
+A tenant is a domain. Domains and mailboxes are created by admins in the
+webmail's admin area (/admin) or with an API key. End users sign in with their mailbox address and password:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -304,7 +301,6 @@ something this service configures.
 | entity | SeaORM entities |
 | migration + migrator | Schema migrations and the one-shot runner |
 | server | The mail binary: SMTP listeners, HTTP API, bootstrap |
-| admin-api | The admin panel's API: its own database (admins, audit log); manages mail only through the mail API |
 
 ## Deployment notes (out of scope for now)
 
@@ -338,32 +334,45 @@ on main, next to the API image `ghcr.io/copodservices/mail`.
 See web/README.md, docs/mail-api.md, and NOTICE for the contract and the
 Mailflare attribution.
 
-## Admin panel
+## Admin area
 
-The admin panel is two services of its own, separate from the mail service and
-the webmail:
+The admin area is part of the webmail, at `/admin` on the same host (for
+example https://webmail.example.com/admin). There is one identity, a **user**: every mailbox
+is owned by a user (its address is the login, its password the one credential for
+webmail, IMAP, POP3 and SMTP), and a user may also exist **without a mailbox**,
+signing in with its own password to reach `/admin` only, never webmail.
+What a user can do comes purely from the roles granted to it; one with none can
+sign in but gets 403 on `/admin`. A signed-in mailbox that holds no admin grant gets 403
+(nginx checks `GET /api/admin/session` before serving `/admin`, and the API
+enforces every permission itself).
 
-- admin-api/ (Rust, port 8090) has its own PostgreSQL database (`admin-db`:
-  admin accounts and the audit log), its own migrations and its own session
-  (cookies `cpod_admin_*`, signed with `ADMIN_SESSION_SECRET`). It reads and
-  changes mail only through the mail HTTP API, with the operator `API_KEY`
-  (`MAIL_API_KEY`) that only this service holds; the browser never sees it.
-- admin-web/ is a static, client-rendered SolidStart site served by nginx (port 3003),
-  which proxies /api/* to admin-api. Pages: overview, domains, mailboxes (quota,
-  forwarding, password reset), the outbound queue (retry, cancel), spam filter
-  settings (read-only), the audit log and admin accounts.
+- **Roles** are sets of permissions, edited as a matrix. Admins and sub admins
+  can create roles, but only from permissions they hold themselves.
+- **Admins** are mailboxes granted a role for all domains or a list of them.
+  A sub admin can grant within their own domains and permissions only.
+- **API keys** replace the old static `API_KEY`: each has a role and scope,
+  is shown once, and can be revoked.
+- Pages: overview, domains, mailboxes, queue, spam engine, audit log, roles,
+  admins, API keys; a menu entry shows only if the admin holds its permission.
+- **Users** (no mailbox) are created in the admin area; a mailbox's owner exists
+  from the moment the mailbox does.
+- No admin is ever seeded. Grant the first master by hand, once, on the database
+  (use the mailbox address, or a new login), then manage everything from `/admin`.
+  The last master is protected.
 
-The mail service gains operator-only views for it: `GET /api/stats`,
-`GET /api/queue`, `POST /api/queue/{id}/retry|cancel` and
-`GET /api/spam/engine` (see docs/mail-api.md and docs/admin-api.md).
+```sql
+-- an existing mailbox becomes master
+INSERT INTO role_grants (id, user_id, role_id, all_domains, domains)
+SELECT gen_random_uuid(), u.id, r.id, true, '[]'
+FROM users u, roles r
+WHERE u.login = 'you@example.com' AND r.name = 'master';
 
-    cp admin-api/.env.example admin-api/.env
-    make up admin-up-deps        # Postgres, S3 mock, Mailpit and the admin database
-    make dev                     # the mail service on :8080
-    make admin-api-dev           # the admin API on :8090 (seeds ADMIN_USERNAME / ADMIN_PASSWORD)
-    make admin-web-dev           # http://localhost:3003
-    make admin-up                # or run admin-db, admin-api and admin-web in containers
+-- or a user with no mailbox: hash the password offline with
+--   echo -n 'a-long-password' | mail hash-password
+INSERT INTO users (id, login, password_hash, active)
+VALUES (gen_random_uuid(), 'ops', '<hash>', true);
+-- then the same grant with u.login = 'ops'
+```
 
-CI builds both images on every pull request and pushes
-`ghcr.io/copodservices/mail-admin-api` and `ghcr.io/copodservices/mail-admin-web`
-on main. Publish the panel on its own host, never on the webmail's origin.
+The `master` role is created by the server on startup. `mail hash-password`
+reads the password from stdin, prints an argon2 hash and touches no database.
