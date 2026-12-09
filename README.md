@@ -304,6 +304,7 @@ something this service configures.
 | entity | SeaORM entities |
 | migration + migrator | Schema migrations and the one-shot runner |
 | server | The mail binary: SMTP listeners, HTTP API, bootstrap |
+| admin-api | The admin panel's API: its own database (admins, audit log); manages mail only through the mail API |
 
 ## Deployment notes (out of scope for now)
 
@@ -336,3 +337,33 @@ on main, next to the API image `ghcr.io/copodservices/mail`.
 
 See web/README.md, docs/mail-api.md, and NOTICE for the contract and the
 Mailflare attribution.
+
+## Admin panel
+
+The admin panel is two services of its own, separate from the mail service and
+the webmail:
+
+- admin-api/ (Rust, port 8090) has its own PostgreSQL database (`admin-db`:
+  admin accounts and the audit log), its own migrations and its own session
+  (cookies `cpod_admin_*`, signed with `ADMIN_SESSION_SECRET`). It reads and
+  changes mail only through the mail HTTP API, with the operator `API_KEY`
+  (`MAIL_API_KEY`) that only this service holds; the browser never sees it.
+- admin-web/ is a static, client-rendered bundle served by nginx (port 3003),
+  which proxies /api/* to admin-api. Pages: overview, domains, mailboxes (quota,
+  forwarding, password reset), the outbound queue (retry, cancel), spam filter
+  settings (read-only), the audit log and admin accounts.
+
+The mail service gains operator-only views for it: `GET /api/stats`,
+`GET /api/queue`, `POST /api/queue/{id}/retry|cancel` and
+`GET /api/spam/engine` (see docs/mail-api.md and docs/admin-api.md).
+
+    cp admin-api/.env.example admin-api/.env
+    make up admin-up-deps        # Postgres, S3 mock, Mailpit and the admin database
+    make dev                     # the mail service on :8080
+    make admin-api-dev           # the admin API on :8090 (seeds ADMIN_USERNAME / ADMIN_PASSWORD)
+    make admin-web-dev           # http://localhost:3003
+    make admin-up                # or run admin-db, admin-api and admin-web in containers
+
+CI builds both images on every pull request and pushes
+`ghcr.io/copodservices/mail-admin-api` and `ghcr.io/copodservices/mail-admin-web`
+on main. Publish the panel on its own host, never on the webmail's origin.

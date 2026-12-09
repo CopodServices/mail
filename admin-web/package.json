@@ -1,0 +1,40 @@
+{
+	"name": "copod-mail-admin-web",
+	"version": "0.1.0",
+	"private": true,
+	"description": "cPOD Mail admin panel (static, client-rendered; talks to the admin API)",
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"packageManager": "bun@1.4.2",
+	"scripts": {
+		"dev": "next dev -p 3003",
+		"build": "next build",
+		"preview": "bunx serve@14 out -l 3003",
+		"lint": "biome check",
+		"format": "biome format --write",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"@radix-ui/react-dialog": "^1.1.15",
+		"@radix-ui/react-label": "^2.1.8",
+		"@radix-ui/react-slot": "^1.2.4",
+		"class-variance-authority": "^0.7.1",
+		"clsx": "^2.1.1",
+		"lucide-react": "^1.16.0",
+		"next": "16.3.3",
+		"react": "^19.2.6",
+		"react-dom": "^19.2.6",
+		"tailwind-merge": "^3.6.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.4.2",
+		"@tailwindcss/postcss": "^4",
+		"@types/bun": "^1.4.5",
+		"@types/node": "^20.19.41",
+		"@types/react": "^19.1.7",
+		"@types/react-dom": "^19.1.7",
+		"tailwindcss": "^4",
+		"typescript": "^5.7.4"
+	}
+}

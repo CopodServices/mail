@@ -1,0 +1,42 @@
+[package]
+name = "admin-api"
+version.workspace = true
+edition.workspace = true
+description = "cPOD Mail admin service: operator sign-in, the audit log and the admin panel's API"
+
+[[bin]]
+name = "admin-api"
+path = "src/main.rs"
+
+# A standalone service: it owns its own database and reaches the mail service
+# only through the mail HTTP API, so it depends on none of the mail crates.
+[dependencies]
+anyhow.workspace = true
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+dotenvy.workspace = true
+jsonwebtoken.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["query", "rustls-no-provider"] }
+rustls.workspace = true
+sea-orm.workspace = true
+sea-orm-migration = { version = "2.0.0-rc", features = [
+    "runtime-tokio-rustls",
+    "sqlx-postgres",
+] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+utoipa-scalar.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

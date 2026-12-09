@@ -2,6 +2,7 @@ mod api;
 mod bootstrap;
 mod delivery;
 mod imap;
+mod operator;
 mod pop3;
 mod session;
 mod smtp;

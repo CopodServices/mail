@@ -28,7 +28,8 @@ use uuid::Uuid;
         (name = "messages", description = "Stored mail"),
         (name = "mailboxes", description = "Mailboxes"),
         (name = "domains", description = "Tenant domains"),
-        (name = "send", description = "Outbound submission through the relay")
+        (name = "send", description = "Outbound submission through the relay"),
+        (name = "operator", description = "Instance statistics, the outbound queue and the spam engine (operator only)")
     ),
     info(
         title = "cPOD Mail API",
@@ -47,6 +48,7 @@ pub fn router(state: AppState) -> axum::Router {
         .merge(send_router())
         .merge(drafts_router())
         .merge(contacts_router())
+        .merge(crate::operator::router())
         .with_state(state)
         .split_for_parts();
 
@@ -449,7 +451,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(status: StatusCode, title: &'static str, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, title: &'static str, detail: impl Into<String>) -> Self {
         Self {
             status,
             title,
@@ -458,7 +460,7 @@ impl ApiError {
         }
     }
 
-    fn code(mut self, code: &'static str) -> Self {
+    pub(crate) fn code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
         self
     }
@@ -492,7 +494,7 @@ impl IntoResponse for ApiError {
 }
 
 /// Maps a persistence failure (sea-orm wrapped in anyhow) onto the API surface.
-fn db_error(err: impl std::fmt::Display) -> ApiError {
+pub(crate) fn db_error(err: impl std::fmt::Display) -> ApiError {
     tracing::error!(error = %err, "database error");
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -502,15 +504,15 @@ fn db_error(err: impl std::fmt::Display) -> ApiError {
     .code("database_error")
 }
 
-fn bad_request(detail: impl Into<String>) -> ApiError {
+pub(crate) fn bad_request(detail: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "Bad Request", detail).code("bad_request")
 }
 
-fn not_found(detail: impl Into<String>) -> ApiError {
+pub(crate) fn not_found(detail: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "Not Found", detail).code("not_found")
 }
 
-fn conflict(detail: impl Into<String>) -> ApiError {
+pub(crate) fn conflict(detail: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, "Conflict", detail).code("conflict")
 }
 
@@ -556,7 +558,12 @@ impl<T: Serialize> ListResponse<T> {
 
     /// A paginated collection: total is the filtered count, not the page size,
     /// and is absent when the request did not ask for a count.
-    fn page(data: Vec<T>, total: Option<i64>, limit: u64, next_cursor: Option<String>) -> Self {
+    pub(crate) fn page(
+        data: Vec<T>,
+        total: Option<i64>,
+        limit: u64,
+        next_cursor: Option<String>,
+    ) -> Self {
         Self {
             data,
             meta: Meta {
@@ -830,6 +837,7 @@ pub struct DomainResponse {
     pub id: Uuid,
     pub name: String,
     pub active: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl From<entity::domain::Model> for DomainResponse {
@@ -838,6 +846,7 @@ impl From<entity::domain::Model> for DomainResponse {
             id: model.id,
             name: model.name,
             active: model.active,
+            created_at: model.created_at,
         }
     }
 }
@@ -1514,7 +1523,7 @@ async fn read_stored(state: &AppState, key: &str) -> Result<Vec<u8>, ApiError> {
 
 /// Removes a stored copy, retrying once and logging loudly when it is still
 /// there: the row is gone by then, so an object left behind is invisible.
-async fn purge_object(state: &AppState, key: &str) {
+pub(crate) async fn purge_object(state: &AppState, key: &str) {
     if let Err(err) = state.store.delete(key).await {
         tracing::warn!(error = %err, key, "failed to remove the stored object; retrying");
         if let Err(err) = state.store.delete(key).await {
@@ -3960,24 +3969,41 @@ pub async fn cancel_scheduled_send(
 // Mailboxes
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct MailboxListQuery {
+    /// Operator only: list the mailboxes of one domain.
+    pub domain: Option<String>,
+}
+
 #[utoipa::path(
     get,
     path = "/api/mailboxes",
     tag = "mailboxes",
+    params(MailboxListQuery),
     responses((status = 200, description = "Mailboxes", body = ListResponse<MailboxResponse>))
 )]
 pub async fn list_mailboxes(
     State(state): State<AppState>,
     principal: Principal,
+    Query(query): Query<MailboxListQuery>,
 ) -> Result<Response, ApiError> {
-    // A session sees only its own mailbox; the operator sees every tenant's.
-    let mailboxes = match principal.scope() {
-        Some(scope) => repo::find_mailbox(&state.db, &scope.address)
+    // A session sees only its own mailbox; the operator sees every tenant's, or
+    // one domain's when it asks for it.
+    let domain = query
+        .domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let mailboxes = match (principal.scope(), domain) {
+        (Some(scope), _) => repo::find_mailbox(&state.db, &scope.address)
             .await
             .map_err(db_error)?
             .into_iter()
             .collect(),
-        None => repo::list_mailboxes(&state.db).await.map_err(db_error)?,
+        (None, Some(name)) => repo::list_mailboxes_in_domain(&state.db, name)
+            .await
+            .map_err(db_error)?,
+        (None, None) => repo::list_mailboxes(&state.db).await.map_err(db_error)?,
     };
     // The running total kept on each mailbox row answers this without a query.
     let payload = mailboxes
@@ -4043,16 +4069,21 @@ pub async fn delete_mailbox(
     else {
         return Err(not_found("Unknown mailbox"));
     };
-    // A mailbox takes its messages and its queued copies with it: a message row's
-    // mailbox is nullable, so leaving them behind would hide them from every
-    // reader while their objects stay in the bucket.
+    purge_mailbox(&state, &mailbox).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Deletes a mailbox with its messages and its queued copies: a message row's
+/// mailbox is nullable, so leaving them behind would hide them from every
+/// reader while their objects stay in the bucket.
+async fn purge_mailbox(state: &AppState, mailbox: &entity::mailbox::Model) -> Result<(), ApiError> {
     let messages = message::Entity::find()
         .filter(message::Column::MailboxId.eq(mailbox.id))
         .all(&state.db)
         .await
         .map_err(db_error)?;
     for row in &messages {
-        purge_object(&state, &row.storage_key).await;
+        purge_object(state, &row.storage_key).await;
         repo::delete_message(&state.db, row.id)
             .await
             .map_err(db_error)?;
@@ -4063,16 +4094,16 @@ pub async fn delete_mailbox(
         .await
         .map_err(db_error)?;
     for job in &jobs {
-        purge_object(&state, &job.storage_key).await;
+        purge_object(state, &job.storage_key).await;
         outbound_job::Entity::delete_by_id(job.id)
             .exec(&state.db)
             .await
             .map_err(db_error)?;
     }
-    repo::delete_mailbox(&state.db, &address)
+    repo::delete_mailbox(&state.db, &mailbox.address)
         .await
         .map_err(db_error)?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok(())
 }
 
 #[utoipa::path(
@@ -4253,7 +4284,8 @@ pub async fn update_domain(
     .into_response())
 }
 
-/// Removes a tenant domain. Its mailboxes cascade away with it.
+/// Removes a tenant domain with every mailbox in it, and each mailbox's
+/// messages and stored objects, as deleting the mailboxes one by one would.
 #[utoipa::path(
     delete,
     path = "/api/domains/{name}",
@@ -4267,12 +4299,24 @@ pub async fn delete_domain(
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
     principal.require_operator()?;
-    let deleted = repo::delete_domain(&state.db, &name)
+    if repo::find_domain(&state.db, &name)
         .await
-        .map_err(db_error)?;
-    if !deleted {
+        .map_err(db_error)?
+        .is_none()
+    {
         return Err(not_found("Unknown domain"));
     }
+    // The mailbox rows would cascade with the domain, but their messages would
+    // be left behind with a null mailbox and their objects in the bucket.
+    for mailbox in repo::list_mailboxes_in_domain(&state.db, &name)
+        .await
+        .map_err(db_error)?
+    {
+        purge_mailbox(&state, &mailbox).await?;
+    }
+    repo::delete_domain(&state.db, &name)
+        .await
+        .map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
