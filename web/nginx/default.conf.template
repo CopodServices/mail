@@ -120,7 +120,14 @@ server {
 		try_files $uri =404;
 	}
 
+	# Pages name the hashed assets of one build, so a browser must revalidate
+	# them; without this it guesses a freshness from Last-Modified and keeps
+	# running the previous release after a deploy.
 	location / {
+		add_header Cache-Control "no-cache" always;
+		add_header X-Content-Type-Options nosniff always;
+		add_header X-Frame-Options SAMEORIGIN always;
+		add_header Referrer-Policy strict-origin-when-cross-origin always;
 		try_files $uri $uri/ @app;
 	}
 

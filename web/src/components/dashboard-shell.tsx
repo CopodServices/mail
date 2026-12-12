@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import { type JSX, Suspense } from "solid-js";
+import { AutoUpdate } from "@/components/auto-update";
 import { ComposeProvider } from "@/components/compose/compose-context";
 import { FloatingComposer } from "@/components/compose/floating-composer";
 import { DashboardNav } from "@/components/dashboard-nav";
@@ -65,6 +66,7 @@ export function DashboardShell(props: {
 										</div>
 									</div>
 									<FloatingComposer />
+									<AutoUpdate />
 								</div>
 							</ShortcutsProvider>
 						</MailSearchProvider>
