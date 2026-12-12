@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "رسالة أقدم واحدة",
 	"thread.messagesCollapsed.older.other": "{count} رسالة أقدم",
 	"thread.noPreview": "لا توجد معاينة",
-	"thread.to": "إلى {recipients}"
+	"thread.to": "إلى {recipients}",
+	"toast.read": "تم التعليم كمقروءة",
+	"toast.unread": "تم التعليم كغير مقروءة",
+	"toast.archived": "تمت الأرشفة",
+	"toast.spam": "تم الإبلاغ كرسالة غير مرغوب فيها",
+	"toast.trashed": "تم النقل إلى المهملات",
+	"toast.inbox": "تم النقل إلى البريد الوارد",
+	"toast.moved": "تم النقل إلى المجلد",
+	"toast.deleted": "تم الحذف نهائيًا",
+	"toast.snoozed": "تم التأجيل",
+	"toast.unsnoozed": "تم إلغاء التأجيل"
 }

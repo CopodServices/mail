@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} पुराना संदेश",
 	"thread.messagesCollapsed.older.other": "{count} पुराने संदेश",
 	"thread.noPreview": "कोई पूर्वावलोकन नहीं",
-	"thread.to": "प्रति: {recipients}"
+	"thread.to": "प्रति: {recipients}",
+	"toast.read": "पढ़ा हुआ चिह्नित किया गया",
+	"toast.unread": "अपठित चिह्नित किया गया",
+	"toast.archived": "संग्रहीत किया गया",
+	"toast.spam": "स्पैम के रूप में रिपोर्ट किया गया",
+	"toast.trashed": "ट्रैश में भेजा गया",
+	"toast.inbox": "इनबॉक्स में भेजा गया",
+	"toast.moved": "फ़ोल्डर में भेजा गया",
+	"toast.deleted": "स्थायी रूप से हटाया गया",
+	"toast.snoozed": "स्नूज़ किया गया",
+	"toast.unsnoozed": "स्नूज़ हटाया गया"
 }

@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} более раннее сообщение",
 	"thread.messagesCollapsed.older.other": "{count} более ранних сообщений",
 	"thread.noPreview": "Нет предпросмотра",
-	"thread.to": "кому: {recipients}"
+	"thread.to": "кому: {recipients}",
+	"toast.read": "Отмечено как прочитанное",
+	"toast.unread": "Отмечено как непрочитанное",
+	"toast.archived": "Отправлено в архив",
+	"toast.spam": "Отмечено как спам",
+	"toast.trashed": "Перемещено в корзину",
+	"toast.inbox": "Перемещено во входящие",
+	"toast.moved": "Перемещено в папку",
+	"toast.deleted": "Удалено навсегда",
+	"toast.snoozed": "Отложено",
+	"toast.unsnoozed": "Откладывание отменено"
 }

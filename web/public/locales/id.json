@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} pesan lebih lama",
 	"thread.messagesCollapsed.older.other": "{count} pesan lebih lama",
 	"thread.noPreview": "Tidak ada pratinjau",
-	"thread.to": "kepada {recipients}"
+	"thread.to": "kepada {recipients}",
+	"toast.read": "Ditandai sudah dibaca",
+	"toast.unread": "Ditandai belum dibaca",
+	"toast.archived": "Diarsipkan",
+	"toast.spam": "Dilaporkan sebagai spam",
+	"toast.trashed": "Dipindahkan ke Sampah",
+	"toast.inbox": "Dipindahkan ke Kotak Masuk",
+	"toast.moved": "Dipindahkan ke folder",
+	"toast.deleted": "Dihapus permanen",
+	"toast.snoozed": "Ditunda",
+	"toast.unsnoozed": "Penundaan dibatalkan"
 }

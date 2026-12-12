@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} ouder bericht",
 	"thread.messagesCollapsed.older.other": "{count} oudere berichten",
 	"thread.noPreview": "Geen voorbeeld",
-	"thread.to": "aan {recipients}"
+	"thread.to": "aan {recipients}",
+	"toast.read": "Gemarkeerd als gelezen",
+	"toast.unread": "Gemarkeerd als ongelezen",
+	"toast.archived": "Gearchiveerd",
+	"toast.spam": "Gemeld als spam",
+	"toast.trashed": "Verplaatst naar prullenbak",
+	"toast.inbox": "Verplaatst naar Postvak IN",
+	"toast.moved": "Verplaatst naar map",
+	"toast.deleted": "Definitief verwijderd",
+	"toast.snoozed": "Gesnoozed",
+	"toast.unsnoozed": "Snoozen geannuleerd"
 }

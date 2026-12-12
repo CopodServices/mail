@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} thư cũ hơn",
 	"thread.messagesCollapsed.older.other": "{count} thư cũ hơn",
 	"thread.noPreview": "Không có bản xem trước",
-	"thread.to": "gửi tới {recipients}"
+	"thread.to": "gửi tới {recipients}",
+	"toast.read": "Đã đánh dấu là đã đọc",
+	"toast.unread": "Đã đánh dấu là chưa đọc",
+	"toast.archived": "Đã lưu trữ",
+	"toast.spam": "Đã báo cáo là thư rác",
+	"toast.trashed": "Đã chuyển vào thùng rác",
+	"toast.inbox": "Đã chuyển vào hộp thư đến",
+	"toast.moved": "Đã chuyển vào thư mục",
+	"toast.deleted": "Đã xóa vĩnh viễn",
+	"toast.snoozed": "Đã tạm ẩn",
+	"toast.unsnoozed": "Đã bỏ tạm ẩn"
 }

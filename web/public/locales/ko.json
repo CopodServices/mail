@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "이전 메시지 {count}개",
 	"thread.messagesCollapsed.older.other": "이전 메시지 {count}개",
 	"thread.noPreview": "미리보기 없음",
-	"thread.to": "받는사람: {recipients}"
+	"thread.to": "받는사람: {recipients}",
+	"toast.read": "읽음으로 표시했습니다",
+	"toast.unread": "읽지 않음으로 표시했습니다",
+	"toast.archived": "보관했습니다",
+	"toast.spam": "스팸으로 신고했습니다",
+	"toast.trashed": "휴지통으로 이동했습니다",
+	"toast.inbox": "받은편지함으로 이동했습니다",
+	"toast.moved": "폴더로 이동했습니다",
+	"toast.deleted": "영구 삭제했습니다",
+	"toast.snoozed": "다시 알림을 설정했습니다",
+	"toast.unsnoozed": "다시 알림을 해제했습니다"
 }

@@ -16,6 +16,7 @@ import {
 	createSignal,
 	For,
 	on,
+	onMount,
 	Show,
 } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
@@ -28,6 +29,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import type { Message } from "@/hooks/types";
 import { useMessageCounts } from "@/hooks/use-message-counts";
 import { useMessages } from "@/hooks/use-messages";
+import { markMessagesReadInCaches } from "@/hooks/utils";
 import type { BulkMessageAction, PermanentDeleteFolder } from "@/lib/api/types";
 import { messageHref } from "@/lib/mail-routes";
 import { setMessageDragData } from "@/lib/messages/drag-utils";
@@ -38,6 +40,8 @@ import {
 	getPermanentDeleteFolderLabel,
 	supportsPermanentDelete,
 } from "@/lib/messages/permanent-delete-utils";
+import { playEnter } from "@/lib/motion";
+import { toastAction } from "@/lib/toast";
 import { BulkMessageToolbar } from "./bulk-message-toolbar";
 import { MessageListRowActions } from "./message-list-row-actions";
 import {
@@ -71,6 +75,8 @@ import {
 } from "./utils";
 
 const pageSize = 25;
+/** Where each list was scrolled to, so returning to it does not jump to the top. */
+const scrollPositions = new Map<string, number>();
 
 function MessageListRow(props: MessageListRowProps) {
 	const { t } = useLanguage();
@@ -141,6 +147,7 @@ function MessageListRow(props: MessageListRowProps) {
 			});
 		try {
 			await props.onMessageAction(props.message.id, action);
+			toastAction(action);
 		} catch (error) {
 			if (action === "read" || action === "unread") {
 				setRead(previousRead);
@@ -178,7 +185,10 @@ function MessageListRow(props: MessageListRowProps) {
 					folder: countsFolder(),
 					unreadDelta: -1,
 				});
+			// The list opening beside the message shows it read straight away.
+			markMessagesReadInCaches([props.message.id], true);
 			void runBulkMessageAction([props.message.id], "read", false).catch(() => {
+				markMessagesReadInCaches([props.message.id], false);
 				setRead(false);
 				setThreadUnread(previousThreadUnread);
 				if (props.message.direction === "inbound")
@@ -191,8 +201,12 @@ function MessageListRow(props: MessageListRowProps) {
 		navigation.onNavigate(event, !wasRead);
 	}
 
+	const rowIds = () =>
+		(props.message.threadMessageIds ?? [props.message.id]).join(" ");
+
 	const compactRow = () => (
 		<div
+			data-message-row={rowIds()}
 			class={`group grid grid-cols-[20px_minmax(0,1fr)] gap-3 border-l-2 px-4 py-3 transition-colors ${
 				active()
 					? "border-l-blue-600 bg-blue-50"
@@ -266,7 +280,7 @@ function MessageListRow(props: MessageListRowProps) {
 	);
 
 	const rowClass = () =>
-		`group relative grid min-h-12 w-full grid-cols-[24px_32px_minmax(160px,80px)_1fr_auto] items-center gap-3 px-6 text-left text-sm hover:z-10 hover:bg-[#f2f6fc] hover:shadow-sm ${
+		`group relative grid min-h-12 w-full transition-[background-color,box-shadow] grid-cols-[24px_32px_minmax(160px,80px)_1fr_auto] items-center gap-3 px-6 text-left text-sm hover:z-10 hover:bg-[#f2f6fc] hover:shadow-sm ${
 			active() || props.selected ? "bg-blue-50" : ""
 		} ${draggable() ? "cursor-grab active:cursor-grabbing" : ""}`;
 	const content = () => (
@@ -358,7 +372,7 @@ function MessageListRow(props: MessageListRowProps) {
 			<Show
 				when={props.config.folder !== "drafts"}
 				fallback={
-					<div class={rowClass()}>
+					<div class={rowClass()} data-message-row={rowIds()}>
 						<Checkbox
 							checked={props.selected}
 							onChange={(event) =>
@@ -378,6 +392,7 @@ function MessageListRow(props: MessageListRowProps) {
 			>
 				<div
 					class={rowClass()}
+					data-message-row={rowIds()}
 					draggable={draggable()}
 					onDragStart={(event) => {
 						if (!draggable() || !event.dataTransfer) return;
@@ -504,6 +519,32 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 			),
 		);
 
+	let scroller: HTMLDivElement | undefined;
+	const scrollKey = () =>
+		[
+			mailbox.selectedMailbox?.id,
+			config().folderId ?? config().folder,
+			compact(),
+			list.pageIndex,
+		].join(":");
+	let page: HTMLDivElement | undefined;
+	onMount(() => {
+		// The list beside a message is already on screen; only the full one enters.
+		if (!compact()) playEnter(page);
+		if (!scroller) return;
+		scroller.scrollTop = scrollPositions.get(scrollKey()) ?? 0;
+		// Beside an open message, its row has to be in view.
+		const row = props.selectedMessageId
+			? scroller.querySelector(`a[href*="${props.selectedMessageId}"]`)
+			: null;
+		if (!row) return;
+		const box = scroller.getBoundingClientRect();
+		const target = row.getBoundingClientRect();
+		if (target.top < box.top || target.bottom > box.bottom)
+			scroller.scrollTop +=
+				target.top - box.top - (box.height - target.height) / 2;
+	});
+
 	createEffect(
 		on(
 			[
@@ -583,6 +624,7 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 		setEmptyingFolder(true);
 		try {
 			await emptyMessageFolder(mailboxId, folder);
+			toastAction("delete");
 		} catch (error) {
 			console.error(error);
 			window.alert(
@@ -647,6 +689,7 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 				true,
 				folderId,
 			);
+			toastAction(action);
 			setSelectedMessages([]);
 		} catch (error) {
 			if (readValue !== null) {
@@ -672,7 +715,7 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 	}
 
 	return (
-		<div class="flex h-full min-h-0 flex-col">
+		<div ref={page} class="flex h-full min-h-0 flex-col">
 			<div
 				class={`flex h-14 shrink-0 items-center justify-between border-b border-neutral-200 ${compact() ? "px-4" : "px-4.5 md:px-6"}`}
 			>
@@ -799,7 +842,13 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 				</Show>
 			</div>
 
-			<div class="min-h-0 flex-1 divide-y divide-neutral-100 overflow-y-auto overscroll-contain scrollbar-gutter-stable">
+			<div
+				ref={scroller}
+				onScroll={(event) =>
+					scrollPositions.set(scrollKey(), event.currentTarget.scrollTop)
+				}
+				class="min-h-0 flex-1 divide-y divide-neutral-100 overflow-y-auto overscroll-contain scrollbar-gutter-stable"
+			>
 				<For each={list.messages}>
 					{(message) => (
 						<MessageListRow

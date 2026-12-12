@@ -27,6 +27,7 @@ import { MessageSourceDialog } from "@/components/messages/message-source-dialog
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useDismiss } from "@/hooks/use-dismiss";
+import { toastAction } from "@/lib/toast";
 import { toggleMessageStar } from "./message-list-row-actions-utils";
 import type { ThreadMessageActionsProps } from "./thread-message-actions-types";
 
@@ -145,6 +146,7 @@ export function ThreadMessageActions(props: ThreadMessageActionsProps) {
 		setError(null);
 		try {
 			await runSingleMessageAction(message().id, action);
+			toastAction(action);
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error
@@ -214,7 +216,7 @@ export function ThreadMessageActions(props: ThreadMessageActionsProps) {
 						</Button>
 					</Tooltip>
 					<Show when={moreOpen()}>
-						<div class="absolute right-0 z-30 mt-1 w-56 rounded-xl border border-neutral-200 bg-white p-2 text-neutral-700 shadow-lg">
+						<div class="menu-enter absolute right-0 z-30 mt-1 w-56 rounded-xl border border-neutral-200 bg-white p-2 text-neutral-700 shadow-lg">
 							<button
 								type="button"
 								class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100"

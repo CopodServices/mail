@@ -11,7 +11,7 @@ import {
 	wrapQuotedHtml,
 } from "@/components/compose/rich-text-utils";
 import { sanitizeEmailHtml } from "@/components/messages/message-detail/email-html-sanitizer";
-import { markMessagesReadInCaches } from "@/hooks/utils";
+import { dropMessagesFromLists, markMessagesReadInCaches } from "@/hooks/utils";
 import { apiFetch } from "@/lib/api/client";
 import { bulkMessageAction } from "@/lib/api/endpoints";
 import type { BulkMessageAction } from "@/lib/api/types";
@@ -20,6 +20,7 @@ import {
 	normalizeEmailAddress,
 	splitEmailAddressList,
 } from "@/lib/email/address";
+import { collapseMessageRows } from "@/lib/motion";
 import { formatUserDate } from "@/lib/time/utils";
 import type {
 	ForwardDraftInput,
@@ -29,17 +30,6 @@ import type {
 	ReplyMode,
 	ReplyRecipients,
 } from "./types";
-
-export function getMessageBackHref(
-	direction: "inbound" | "outbound",
-	folder: string,
-) {
-	if (folder === "trash") return "/trash";
-	if (folder === "spam") return "/spam";
-	if (folder === "archived") return "/archived";
-	if (folder === "drafts") return "/drafts";
-	return direction === "inbound" ? "/inbox" : "/sent";
-}
 
 export async function runSingleMessageAction(
 	messageId: string,
@@ -52,6 +42,10 @@ export async function runSingleMessageAction(
 
 	if (action === "read" || action === "unread")
 		markMessagesReadInCaches([messageId], action === "read");
+	else {
+		await collapseMessageRows([messageId]);
+		dropMessagesFromLists([messageId]);
+	}
 	window.dispatchEvent(new Event("copod:messages-changed"));
 }
 
@@ -97,14 +91,6 @@ export function getMoveMessageActions(
 			icon: Trash2Icon,
 		});
 	return actions;
-}
-
-export function getMessageActionRedirect(action: BulkMessageAction) {
-	if (action === "trash") return "/trash";
-	if (action === "spam") return "/spam";
-	if (action === "archive") return "/archived";
-	if (action === "inbox") return "/inbox";
-	return null;
 }
 
 function buildReplySubject(subject: string | null | undefined) {

@@ -2,6 +2,7 @@ import { CheckSquare2 } from "lucide-solid";
 import { createSignal } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import type { BulkMessageAction } from "@/lib/api/types";
+import { toastAction } from "@/lib/toast";
 import { BulkMessageToolbar } from "./bulk-message-toolbar";
 import type { BulkMessageSelectionPaneProps } from "./types";
 import { runBulkMessageAction } from "./utils";
@@ -23,6 +24,7 @@ export function BulkMessageSelectionPane(props: BulkMessageSelectionPaneProps) {
 				true,
 				folderId,
 			);
+			toastAction(action);
 			props.onClearSelection();
 		} finally {
 			setPending(false);

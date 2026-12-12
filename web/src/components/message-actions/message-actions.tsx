@@ -10,13 +10,22 @@ import {
 	FolderInput,
 	Forward,
 	Mail,
+	MailOpen,
 	MoreVertical,
 	Reply,
 	ReplyAll,
 	ShieldAlert,
 	Trash2,
 } from "lucide-solid";
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	on,
+	onCleanup,
+	Show,
+} from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { useCompose } from "@/components/compose/compose-context";
 import { useLanguage } from "@/components/language-provider";
@@ -38,14 +47,13 @@ import {
 	getPermanentDeleteConfirmText,
 	supportsPermanentDelete,
 } from "@/lib/messages/permanent-delete-utils";
+import { toastAction } from "@/lib/toast";
 import { MessageSnoozeDialog } from "./message-snooze-dialog";
 import type { MessageActionsProps, ReplyMode } from "./types";
 import {
 	confirmTrashWithoutUnsubscribe,
 	createForwardDraft,
 	createReplyDraft,
-	getMessageActionRedirect,
-	getMessageBackHref,
 	getMoveMessageActions,
 	getReplyRecipients,
 	getReplyThreading,
@@ -91,19 +99,40 @@ export function MessageActions(props: MessageActionsProps) {
 	const [sourceOpen, setSourceOpen] = createSignal(false);
 	const [snoozeOpen, setSnoozeOpen] = createSignal(false);
 
+	// Opening a message marks it read; this remembers it being marked back.
+	const [unread, setUnread] = createSignal(false);
+	// The message stays on screen after an action, so the toolbar follows it to
+	// the folder it was moved to.
+	const [movedTo, setMovedTo] = createSignal<string | null>(null);
+	const folder = () => movedTo() ?? props.folder;
+	createEffect(
+		on(
+			() => props.messageId,
+			() => {
+				setUnread(false);
+				setMovedTo(null);
+			},
+			{ defer: true },
+		),
+	);
+
 	async function runAction(action: BulkMessageAction, folderId?: string) {
 		setMoreOpen(false);
 		setPendingAction(action);
 		setError(null);
 		try {
 			await runSingleMessageAction(props.messageId, action, folderId);
-			// Staying on a message just marked unread would mark it read again, and
-			// one moved to a folder has left this list.
-			const redirect =
-				action === "unread" || action === "folder"
-					? list.backHref
-					: getMessageActionRedirect(action);
-			if (redirect) navigate(redirect);
+			if (action === "read" || action === "unread")
+				setUnread(action === "unread");
+			else
+				setMovedTo(
+					action === "folder"
+						? (folderId ?? null)
+						: action === "archive"
+							? "archived"
+							: action,
+				);
+			toastAction(action);
 			refresh();
 		} catch {
 			setError(t("actions.error.update"));
@@ -114,7 +143,7 @@ export function MessageActions(props: MessageActionsProps) {
 
 	// In Trash and Spam the delete button removes the message for good instead of
 	// being a no-op, after the user confirms.
-	const canDeleteForever = () => supportsPermanentDelete(props.folder);
+	const canDeleteForever = () => supportsPermanentDelete(folder());
 	async function deleteForever() {
 		if (!window.confirm(getPermanentDeleteConfirmText(1, t))) return;
 		setMoreOpen(false);
@@ -122,7 +151,9 @@ export function MessageActions(props: MessageActionsProps) {
 		setError(null);
 		try {
 			await runSingleMessageAction(props.messageId, "delete");
-			navigate(getMessageBackHref(props.direction, props.folder));
+			toastAction("delete");
+			// Nothing is left to show.
+			navigate(list.backHref);
 			refresh();
 		} catch {
 			setError(t("actions.error.delete"));
@@ -182,7 +213,7 @@ export function MessageActions(props: MessageActionsProps) {
 			label: t("shortcut.archiveMessage"),
 			category: "Actions" as const,
 			action: () => {
-				if (props.folder !== "archived") void runAction("archive");
+				if (folder() !== "archived") void runAction("archive");
 			},
 		},
 		{
@@ -190,7 +221,7 @@ export function MessageActions(props: MessageActionsProps) {
 			label: t("shortcut.archiveMessage"),
 			category: "Actions" as const,
 			action: () => {
-				if (props.folder !== "archived") void runAction("archive");
+				if (folder() !== "archived") void runAction("archive");
 			},
 		},
 		{
@@ -198,7 +229,7 @@ export function MessageActions(props: MessageActionsProps) {
 			label: t("shortcut.moveToTrash"),
 			category: "Actions" as const,
 			action: () => {
-				if (props.folder !== "trash") void runAction("trash");
+				if (folder() !== "trash") void runAction("trash");
 			},
 		},
 		{
@@ -212,7 +243,7 @@ export function MessageActions(props: MessageActionsProps) {
 			label: t("shortcut.reportSpam"),
 			category: "Actions" as const,
 			action: () => {
-				if (props.folder !== "spam" && props.direction === "inbound")
+				if (folder() !== "spam" && props.direction === "inbound")
 					void runAction("spam");
 			},
 		},
@@ -264,27 +295,29 @@ export function MessageActions(props: MessageActionsProps) {
 		}
 	}
 	const disabled = () => pendingAction() !== null;
-	const moveActions = () =>
-		getMoveMessageActions(props.folder, props.direction);
+	const moveActions = () => getMoveMessageActions(folder(), props.direction);
 	const menuItem =
 		"flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-100 disabled:text-neutral-400";
 	const canForward = () => !!props.message && !!props.messageMeta;
 	const canSnooze = () =>
 		props.direction === "inbound" &&
-		(props.folder === "inbox" || props.folder === "snoozed");
+		(folder() === "inbox" || folder() === "snoozed");
 	const divider = <span class="mx-1 inline-block h-5 w-px bg-gray-200" />;
-	// Opening a message marks it read, so the reader only ever offers the way back.
-	const unreadButton = () => (
-		<Tooltip label={t("common.markUnread")}>
+	const readLabel = () =>
+		unread() ? t("common.markRead") : t("common.markUnread");
+	const readToggle = () => (
+		<Tooltip label={readLabel()}>
 			<Button
 				type="button"
 				variant="ghost"
 				size="roundedSM"
-				aria-label={t("common.markUnread")}
+				aria-label={readLabel()}
 				disabled={disabled()}
-				onClick={() => runAction("unread")}
+				onClick={() => runAction(unread() ? "read" : "unread")}
 			>
-				<Mail size={iconSize} />
+				<Show when={unread()} fallback={<Mail size={iconSize} />}>
+					<MailOpen size={iconSize} />
+				</Show>
 			</Button>
 		</Tooltip>
 	);
@@ -327,14 +360,14 @@ export function MessageActions(props: MessageActionsProps) {
 							aria-label={t("common.reportSpam")}
 							disabled={
 								disabled() ||
-								props.folder === "spam" ||
+								folder() === "spam" ||
 								props.direction !== "inbound"
 							}
 							onClick={() => runAction("spam")}
 						>
 							<ShieldAlert size={iconSize} />
 						</Button>
-						{unreadButton()}
+						{readToggle()}
 					</>
 				}
 			>
@@ -351,7 +384,7 @@ export function MessageActions(props: MessageActionsProps) {
 								? t("actions.archiveHint")
 								: t("common.archive")
 						}
-						disabled={disabled() || props.folder === "archived"}
+						disabled={disabled() || folder() === "archived"}
 						onClick={() => runAction("archive")}
 					>
 						<Archive size={iconSize} />
@@ -373,9 +406,7 @@ export function MessageActions(props: MessageActionsProps) {
 								: t("common.reportSpam")
 						}
 						disabled={
-							disabled() ||
-							props.folder === "spam" ||
-							props.direction !== "inbound"
+							disabled() || folder() === "spam" || props.direction !== "inbound"
 						}
 						onClick={() => runAction("spam")}
 					>
@@ -412,7 +443,7 @@ export function MessageActions(props: MessageActionsProps) {
 				</Tooltip>
 				{divider}
 
-				{unreadButton()}
+				{readToggle()}
 				<Show when={canSnooze()}>
 					<Tooltip label={t("common.snooze")}>
 						<Button
@@ -536,7 +567,7 @@ export function MessageActions(props: MessageActionsProps) {
 				<Show when={moreOpen()}>
 					<div
 						class={clsx(
-							"absolute top-8 z-20 w-54 max-h-[70vh] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-lg",
+							"menu-enter absolute top-8 z-20 w-54 max-h-[70vh] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-lg",
 							compact() ? "left-0" : "right-0",
 						)}
 					>
@@ -544,7 +575,7 @@ export function MessageActions(props: MessageActionsProps) {
 							<button
 								type="button"
 								class={menuItem}
-								disabled={props.folder === "archived"}
+								disabled={folder() === "archived"}
 								onClick={() => void runAction("archive")}
 							>
 								<Archive class="h-4 w-4" />
@@ -595,7 +626,7 @@ export function MessageActions(props: MessageActionsProps) {
 							<button
 								type="button"
 								class={`${menuItem} disabled:cursor-not-allowed`}
-								disabled={!props.unsubscribeUrl && props.folder === "trash"}
+								disabled={!props.unsubscribeUrl && folder() === "trash"}
 								onClick={() => void onUnsubscribe()}
 							>
 								<BellOff class="h-4 w-4 shrink-0" />

@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} پیام قدیمی‌تر",
 	"thread.messagesCollapsed.older.other": "{count} پیام قدیمی‌تر",
 	"thread.noPreview": "بدون پیش‌نمایش",
-	"thread.to": "به {recipients}"
+	"thread.to": "به {recipients}",
+	"toast.read": "به‌عنوان خوانده‌شده علامت‌گذاری شد",
+	"toast.unread": "به‌عنوان خوانده‌نشده علامت‌گذاری شد",
+	"toast.archived": "بایگانی شد",
+	"toast.spam": "به‌عنوان هرزنامه گزارش شد",
+	"toast.trashed": "به سطل زباله منتقل شد",
+	"toast.inbox": "به صندوق ورودی منتقل شد",
+	"toast.moved": "به پوشه منتقل شد",
+	"toast.deleted": "برای همیشه حذف شد",
+	"toast.snoozed": "به تعویق افتاد",
+	"toast.unsnoozed": "تعویق لغو شد"
 }

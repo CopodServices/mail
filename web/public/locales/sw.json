@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "Ujumbe {count} wa zamani zaidi",
 	"thread.messagesCollapsed.older.other": "Jumbe {count} za zamani zaidi",
 	"thread.noPreview": "Hakuna onyesho la awali",
-	"thread.to": "kwa {recipients}"
+	"thread.to": "kwa {recipients}",
+	"toast.read": "Imewekwa alama kuwa imesomwa",
+	"toast.unread": "Imewekwa alama kuwa haijasomwa",
+	"toast.archived": "Imehifadhiwa",
+	"toast.spam": "Imeripotiwa kuwa taka",
+	"toast.trashed": "Imehamishiwa kwenye Tupio",
+	"toast.inbox": "Imehamishiwa kwenye Kikasha",
+	"toast.moved": "Imehamishiwa kwenye folda",
+	"toast.deleted": "Imefutwa kabisa",
+	"toast.snoozed": "Imeahirishwa",
+	"toast.unsnoozed": "Uahirishaji umeghairiwa"
 }

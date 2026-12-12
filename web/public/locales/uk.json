@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} старіше повідомлення",
 	"thread.messagesCollapsed.older.other": "{count} старших повідомлень",
 	"thread.noPreview": "Немає попереднього перегляду",
-	"thread.to": "до {recipients}"
+	"thread.to": "до {recipients}",
+	"toast.read": "Позначено як прочитане",
+	"toast.unread": "Позначено як непрочитане",
+	"toast.archived": "Заархівовано",
+	"toast.spam": "Позначено як спам",
+	"toast.trashed": "Переміщено в кошик",
+	"toast.inbox": "Переміщено у вхідні",
+	"toast.moved": "Переміщено в папку",
+	"toast.deleted": "Видалено назавжди",
+	"toast.snoozed": "Відкладено",
+	"toast.unsnoozed": "Відкладення скасовано"
 }

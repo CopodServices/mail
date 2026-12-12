@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} eski ileti",
 	"thread.messagesCollapsed.older.other": "{count} eski ileti",
 	"thread.noPreview": "Önizleme yok",
-	"thread.to": "alıcı: {recipients}"
+	"thread.to": "alıcı: {recipients}",
+	"toast.read": "Okundu olarak işaretlendi",
+	"toast.unread": "Okunmadı olarak işaretlendi",
+	"toast.archived": "Arşivlendi",
+	"toast.spam": "Spam olarak bildirildi",
+	"toast.trashed": "Çöp kutusuna taşındı",
+	"toast.inbox": "Gelen kutusuna taşındı",
+	"toast.moved": "Klasöre taşındı",
+	"toast.deleted": "Kalıcı olarak silindi",
+	"toast.snoozed": "Ertelendi",
+	"toast.unsnoozed": "Erteleme kaldırıldı"
 }

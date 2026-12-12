@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} 件の古いメール",
 	"thread.messagesCollapsed.older.other": "{count} 件の古いメール",
 	"thread.noPreview": "プレビューなし",
-	"thread.to": "宛先：{recipients}"
+	"thread.to": "宛先：{recipients}",
+	"toast.read": "既読にしました",
+	"toast.unread": "未読にしました",
+	"toast.archived": "アーカイブしました",
+	"toast.spam": "迷惑メールとして報告しました",
+	"toast.trashed": "ゴミ箱に移動しました",
+	"toast.inbox": "受信トレイに移動しました",
+	"toast.moved": "フォルダに移動しました",
+	"toast.deleted": "完全に削除しました",
+	"toast.snoozed": "スヌーズしました",
+	"toast.unsnoozed": "スヌーズを解除しました"
 }

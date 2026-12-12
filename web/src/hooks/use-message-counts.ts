@@ -30,11 +30,16 @@ const emptyCounts: MessageCounts = {
 	mailboxes: [],
 };
 
+/** The last counts seen per mailbox, so a remounted view never shows zeroes. */
+const lastCounts = new Map<string, MessageCounts>();
+
 export function useMessageCounts(
 	mailboxId: Accessor<string | null | undefined>,
 	enabled: Accessor<boolean> = () => true,
 ) {
-	const [counts, setCounts] = createSignal<MessageCounts>(emptyCounts);
+	const [counts, setCounts] = createSignal<MessageCounts>(
+		lastCounts.get(untrack(mailboxId) ?? "all") ?? emptyCounts,
+	);
 	const [isLoading, setIsLoading] = createSignal(untrack(enabled));
 
 	createEffect(() => {
@@ -53,13 +58,17 @@ export function useMessageCounts(
 			setIsLoading(true);
 			try {
 				const nextCounts = await fetchMessageCounts(id, force);
-				if (!cancelled && currentRequest === requestNumber)
+				if (!cancelled && currentRequest === requestNumber) {
+					if (nextCounts) lastCounts.set(id ?? "all", nextCounts);
 					setCounts(nextCounts ?? emptyCounts);
+				}
 			} finally {
 				if (!cancelled && currentRequest === requestNumber) setIsLoading(false);
 			}
 		}
 
+		const remembered = lastCounts.get(id ?? "all");
+		if (remembered) setCounts(remembered);
 		void loadCounts();
 		function onMessagesChanged() {
 			clearMessageCountsCache();

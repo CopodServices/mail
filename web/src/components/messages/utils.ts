@@ -1,6 +1,6 @@
 import type { MailboxOption } from "@/components/mailbox-provider";
 import type { Message } from "@/hooks/types";
-import { markMessagesReadInCaches } from "@/hooks/utils";
+import { dropMessagesFromLists, markMessagesReadInCaches } from "@/hooks/utils";
 import { apiFetch } from "@/lib/api/client";
 import { bulkMessageAction } from "@/lib/api/endpoints";
 import type {
@@ -14,6 +14,7 @@ import {
 } from "@/lib/email/address";
 import type { TranslationKey } from "@/lib/i18n/types";
 import { defaultTranslator, type Translator } from "@/lib/i18n/utils";
+import { collapseMessageRows } from "@/lib/motion";
 import {
 	formatUserDate,
 	getUserTimeZone,
@@ -169,6 +170,10 @@ export async function runBulkMessageAction(
 	});
 	if (action === "read" || action === "unread")
 		markMessagesReadInCaches(messageIds, action === "read");
+	else {
+		await collapseMessageRows(messageIds);
+		dropMessagesFromLists(messageIds);
+	}
 	if (notify) window.dispatchEvent(new Event("copod:messages-changed"));
 }
 

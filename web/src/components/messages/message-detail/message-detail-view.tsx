@@ -34,6 +34,7 @@ import { useShowFullRecipientAddresses } from "@/components/messages/use-show-fu
 import { MessageDetailSkeleton } from "@/components/page-skeletons";
 import { PreviousMessage } from "@/components/previous-message";
 import { splitEmailAddressList } from "@/lib/email/address";
+import { playEnter } from "@/lib/motion";
 import { formatUserDate } from "@/lib/time/utils";
 import { extractCloudAttachments } from "./cloud-attachment-utils";
 import { SpamScoreDetails } from "./spam-score-details";
@@ -70,6 +71,17 @@ export function MessageDetailView(props: { messageId: string }) {
 	const { scrollRef, scrolled, handleScroll } = useMessageContentScroll(
 		() => props.messageId,
 		loading,
+	);
+
+	let content: HTMLDivElement | undefined;
+	createEffect(
+		on(
+			// Not until the skeleton is gone and the content is in the page.
+			() => (loading() ? undefined : data()?.message?.id),
+			(id) => {
+				if (id) playEnter(content);
+			},
+		),
 	);
 
 	createEffect(() => {
@@ -254,7 +266,10 @@ export function MessageDetailView(props: { messageId: string }) {
 						</div>
 
 						<div
-							ref={scrollRef}
+							ref={(element) => {
+								content = element;
+								scrollRef(element);
+							}}
 							onScroll={handleScroll}
 							class="h-full overflow-y-auto overscroll-contain scrollbar-gutter-stable flex-1 min-h-0"
 						>

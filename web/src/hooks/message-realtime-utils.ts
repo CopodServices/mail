@@ -63,6 +63,7 @@ export function parseNewMessageEvent(value: string): NewMessageEvent | null {
 
 export async function showBrowserNewMessageNotification(
 	event: NewMessageEvent,
+	open: (href: string) => void,
 ): Promise<void> {
 	if (
 		typeof Notification === "undefined" ||
@@ -81,7 +82,7 @@ export async function showBrowserNewMessageNotification(
 		});
 		notification.onclick = () => {
 			window.focus();
-			window.location.assign(messageHref("/inbox", event.messageId));
+			open(messageHref("/inbox", event.messageId));
 			notification.close();
 		};
 	} catch {

@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api/client";
 import { setCachedMessageRead } from "@/lib/messages/detail-cache";
 import { parseSearchQuery } from "@/lib/search/query-utils";
 import type {
+	Message,
 	MessageCounts,
 	MessageCountsDelta,
 	MessageFilterOptions,
@@ -75,6 +76,9 @@ const messageCountsRequests = new Map<
 >();
 const messageListCache = new Map<string, MessageListResponse>();
 const messageListRequests = new Map<string, Promise<MessageListResponse>>();
+// What each list last showed, by query. Unlike the request cache it survives a
+// change, so a list mounted again paints at once while the refetch corrects it.
+const listSnapshots = new Map<string, MessageListResponse>();
 let messageCacheGeneration = 0;
 let messageCountsGeneration = 0;
 
@@ -129,15 +133,72 @@ export function clearMessageListCache() {
 	messageListRequests.clear();
 }
 
+export function recallMessageList(key: string) {
+	return listSnapshots.get(key);
+}
+
+export function rememberMessageList(
+	key: string,
+	response: MessageListResponse,
+) {
+	listSnapshots.set(key, response);
+}
+
+/**
+ * The fetched rows, keeping the object of every row that did not change so the
+ * list leaves it in the page instead of building it again.
+ */
+export function keepUnchangedMessages(
+	previous: Message[],
+	next: Message[],
+): Message[] {
+	const known = new Map(previous.map((message) => [message.id, message]));
+	return next.map((message) => {
+		const old = known.get(message.id);
+		return old && JSON.stringify(old) === JSON.stringify(message)
+			? old
+			: message;
+	});
+}
+
+/** Takes moved or deleted messages out of what the lists will show next. */
+export function dropMessagesFromLists(messageIds: string[]) {
+	const ids = new Set(messageIds);
+	for (const [key, response] of listSnapshots) {
+		const messages = response.messages ?? [];
+		// A conversation row stays while any of its messages does.
+		const kept = messages.filter(
+			(message) =>
+				!(message.threadMessageIds ?? [message.id]).every((id) => ids.has(id)),
+		);
+		if (kept.length === messages.length) continue;
+		listSnapshots.set(key, {
+			...response,
+			messages: kept,
+			total: Math.max(0, (response.total ?? 0) - messages.length + kept.length),
+		});
+	}
+}
+
 /**
  * Mirror a read/unread change into the cached lists and details, so a list
  * remounted later (or a detail reopened) never shows the old state.
  */
 export function markMessagesReadInCaches(messageIds: string[], read: boolean) {
 	const ids = new Set(messageIds);
-	for (const [key, response] of messageListCache) {
+	for (const lists of [messageListCache, listSnapshots])
+		patchReadState(lists, ids, read);
+	for (const id of ids) setCachedMessageRead(id, read);
+}
+
+function patchReadState(
+	lists: Map<string, MessageListResponse>,
+	ids: Set<string>,
+	read: boolean,
+) {
+	for (const [key, response] of lists) {
 		if (!response.messages?.some((message) => ids.has(message.id))) continue;
-		messageListCache.set(key, {
+		lists.set(key, {
 			...response,
 			messages: response.messages.map((message) => {
 				if (!ids.has(message.id)) return message;
@@ -152,7 +213,6 @@ export function markMessagesReadInCaches(messageIds: string[], read: boolean) {
 			}),
 		});
 	}
-	for (const id of ids) setCachedMessageRead(id, read);
 }
 
 // Caches must drop on every change, including ones made while no list is mounted

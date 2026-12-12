@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} పాత సందేశం",
 	"thread.messagesCollapsed.older.other": "{count} పాత సందేశాలు",
 	"thread.noPreview": "ప్రివ్యూ లేదు",
-	"thread.to": "గ్రహీత: {recipients}"
+	"thread.to": "గ్రహీత: {recipients}",
+	"toast.read": "చదివినట్లు గుర్తించబడింది",
+	"toast.unread": "చదవనిదిగా గుర్తించబడింది",
+	"toast.archived": "ఆర్కైవ్ చేయబడింది",
+	"toast.spam": "స్పామ్‌గా నివేదించబడింది",
+	"toast.trashed": "ట్రాష్‌కు తరలించబడింది",
+	"toast.inbox": "ఇన్‌బాక్స్‌కు తరలించబడింది",
+	"toast.moved": "ఫోల్డర్‌కు తరలించబడింది",
+	"toast.deleted": "శాశ్వతంగా తొలగించబడింది",
+	"toast.snoozed": "స్నూజ్ చేయబడింది",
+	"toast.unsnoozed": "స్నూజ్ రద్దు చేయబడింది"
 }

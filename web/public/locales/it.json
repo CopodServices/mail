@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} messaggio meno recente",
 	"thread.messagesCollapsed.older.other": "{count} messaggi meno recenti",
 	"thread.noPreview": "Nessuna anteprima",
-	"thread.to": "a {recipients}"
+	"thread.to": "a {recipients}",
+	"toast.read": "Contrassegnato come letto",
+	"toast.unread": "Contrassegnato come da leggere",
+	"toast.archived": "Archiviato",
+	"toast.spam": "Segnalato come spam",
+	"toast.trashed": "Spostato nel cestino",
+	"toast.inbox": "Spostato in Posta in arrivo",
+	"toast.moved": "Spostato nella cartella",
+	"toast.deleted": "Eliminato definitivamente",
+	"toast.snoozed": "Posticipato",
+	"toast.unsnoozed": "Posticipo annullato"
 }

@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "ข้อความเก่ากว่า {count} ข้อความ",
 	"thread.messagesCollapsed.older.other": "ข้อความเก่ากว่า {count} ข้อความ",
 	"thread.noPreview": "ไม่มีตัวอย่าง",
-	"thread.to": "ถึง {recipients}"
+	"thread.to": "ถึง {recipients}",
+	"toast.read": "ทำเครื่องหมายว่าอ่านแล้ว",
+	"toast.unread": "ทำเครื่องหมายว่ายังไม่อ่าน",
+	"toast.archived": "เก็บถาวรแล้ว",
+	"toast.spam": "รายงานว่าเป็นสแปมแล้ว",
+	"toast.trashed": "ย้ายไปถังขยะแล้ว",
+	"toast.inbox": "ย้ายไปกล่องจดหมายแล้ว",
+	"toast.moved": "ย้ายไปโฟลเดอร์แล้ว",
+	"toast.deleted": "ลบถาวรแล้ว",
+	"toast.snoozed": "เลื่อนการแจ้งเตือนแล้ว",
+	"toast.unsnoozed": "ยกเลิกการเลื่อนแล้ว"
 }

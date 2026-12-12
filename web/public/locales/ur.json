@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} پرانا پیغام",
 	"thread.messagesCollapsed.older.other": "{count} پرانے پیغامات",
 	"thread.noPreview": "کوئی پیش منظر نہیں",
-	"thread.to": "بنام {recipients}"
+	"thread.to": "بنام {recipients}",
+	"toast.read": "پڑھا ہوا نشان زد کیا گیا",
+	"toast.unread": "نہ پڑھا ہوا نشان زد کیا گیا",
+	"toast.archived": "محفوظ شدہ میں ڈالا گیا",
+	"toast.spam": "اسپام کے طور پر رپورٹ کیا گیا",
+	"toast.trashed": "ردی میں منتقل کیا گیا",
+	"toast.inbox": "ان باکس میں منتقل کیا گیا",
+	"toast.moved": "فولڈر میں منتقل کیا گیا",
+	"toast.deleted": "مستقل طور پر حذف کیا گیا",
+	"toast.snoozed": "اسنوز کیا گیا",
+	"toast.unsnoozed": "اسنوز ختم کیا گیا"
 }

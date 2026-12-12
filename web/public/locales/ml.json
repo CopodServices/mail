@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} പഴയ സന്ദേശം",
 	"thread.messagesCollapsed.older.other": "{count} പഴയ സന്ദേശങ്ങൾ",
 	"thread.noPreview": "പ്രിവ്യൂ ഇല്ല",
-	"thread.to": "{recipients} ലേക്ക്"
+	"thread.to": "{recipients} ലേക്ക്",
+	"toast.read": "വായിച്ചതായി അടയാളപ്പെടുത്തി",
+	"toast.unread": "വായിക്കാത്തതായി അടയാളപ്പെടുത്തി",
+	"toast.archived": "ആർക്കൈവ് ചെയ്തു",
+	"toast.spam": "സ്പാം ആയി റിപ്പോർട്ട് ചെയ്തു",
+	"toast.trashed": "ട്രാഷിലേക്ക് നീക്കി",
+	"toast.inbox": "ഇൻബോക്സിലേക്ക് നീക്കി",
+	"toast.moved": "ഫോൾഡറിലേക്ക് നീക്കി",
+	"toast.deleted": "ശാശ്വതമായി ഇല്ലാതാക്കി",
+	"toast.snoozed": "സ്‌നൂസ് ചെയ്തു",
+	"toast.unsnoozed": "സ്‌നൂസ് റദ്ദാക്കി"
 }

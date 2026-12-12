@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} ಹಳೆಯ ಸಂದೇಶ",
 	"thread.messagesCollapsed.older.other": "{count} ಹಳೆಯ ಸಂದೇಶಗಳು",
 	"thread.noPreview": "ಪೂರ್ವವೀಕ್ಷಣೆ ಇಲ್ಲ",
-	"thread.to": "{recipients} ಗೆ"
+	"thread.to": "{recipients} ಗೆ",
+	"toast.read": "ಓದಲಾಗಿದೆ ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ",
+	"toast.unread": "ಓದಿಲ್ಲ ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ",
+	"toast.archived": "ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ",
+	"toast.spam": "ಸ್ಪ್ಯಾಮ್ ಎಂದು ವರದಿ ಮಾಡಲಾಗಿದೆ",
+	"toast.trashed": "ಅನುಪಯುಕ್ತಕ್ಕೆ ಸರಿಸಲಾಗಿದೆ",
+	"toast.inbox": "ಇನ್‌ಬಾಕ್ಸ್‌ಗೆ ಸರಿಸಲಾಗಿದೆ",
+	"toast.moved": "ಫೋಲ್ಡರ್‌ಗೆ ಸರಿಸಲಾಗಿದೆ",
+	"toast.deleted": "ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಲಾಗಿದೆ",
+	"toast.snoozed": "ಸ್ನೂಜ್ ಮಾಡಲಾಗಿದೆ",
+	"toast.unsnoozed": "ಸ್ನೂಜ್ ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ"
 }

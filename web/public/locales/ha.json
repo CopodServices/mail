@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "Saƙo {count} da ya girmi wannan",
 	"thread.messagesCollapsed.older.other": "Saƙonni {count} da suka girmi wannan",
 	"thread.noPreview": "Babu samfoti",
-	"thread.to": "zuwa {recipients}"
+	"thread.to": "zuwa {recipients}",
+	"toast.read": "An yi alamar an karanta",
+	"toast.unread": "An yi alamar ba a karanta ba",
+	"toast.archived": "An adana",
+	"toast.spam": "An ba da rahoton spam",
+	"toast.trashed": "An matsar zuwa shara",
+	"toast.inbox": "An matsar zuwa akwatin saƙo",
+	"toast.moved": "An matsar zuwa fayil",
+	"toast.deleted": "An goge har abada",
+	"toast.snoozed": "An jinkirta",
+	"toast.unsnoozed": "An soke jinkiri"
 }

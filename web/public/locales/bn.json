@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count}টি পুরোনো বার্তা",
 	"thread.messagesCollapsed.older.other": "{count}টি পুরোনো বার্তা",
 	"thread.noPreview": "কোনো প্রিভিউ নেই",
-	"thread.to": "প্রাপক: {recipients}"
+	"thread.to": "প্রাপক: {recipients}",
+	"toast.read": "পঠিত হিসেবে চিহ্নিত",
+	"toast.unread": "অপঠিত হিসেবে চিহ্নিত",
+	"toast.archived": "আর্কাইভ করা হয়েছে",
+	"toast.spam": "স্প্যাম হিসেবে রিপোর্ট করা হয়েছে",
+	"toast.trashed": "ট্র্যাশে সরানো হয়েছে",
+	"toast.inbox": "ইনবক্সে সরানো হয়েছে",
+	"toast.moved": "ফোল্ডারে সরানো হয়েছে",
+	"toast.deleted": "স্থায়ীভাবে মুছে ফেলা হয়েছে",
+	"toast.snoozed": "স্নুজ করা হয়েছে",
+	"toast.unsnoozed": "স্নুজ বাতিল করা হয়েছে"
 }

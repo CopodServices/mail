@@ -8,12 +8,21 @@ import {
 	onCleanup,
 	untrack,
 } from "solid-js";
-import type { Message, MessageFilterOptions, MessageFolder } from "./types";
+import { enterMessageRows } from "@/lib/motion";
+import type {
+	Message,
+	MessageFilterOptions,
+	MessageFolder,
+	MessageListResponse,
+} from "./types";
 import {
 	clearMessageCountsCache,
 	clearMessageListCache,
 	fetchMessageList,
 	getMessageQueryParams,
+	keepUnchangedMessages,
+	recallMessageList,
+	rememberMessageList,
 } from "./utils";
 
 const REFRESH_DEBOUNCE_MS = 150;
@@ -41,10 +50,6 @@ export function useMessages(
 	enabled: Accessor<boolean> = () => true,
 	folderId: Accessor<string | null | undefined> = () => undefined,
 ) {
-	const [messages, setMessages] = createSignal<Message[]>([]);
-	const [isLoading, setIsLoading] = createSignal(true);
-	const [total, setTotal] = createSignal(0);
-	const [limit, setLimit] = createSignal(untrack(filters)?.limit ?? 25);
 	// Anything but the cursor identifies the list: a change to it starts over.
 	const listKey = createMemo(() =>
 		getMessageQueryParams(
@@ -59,8 +64,30 @@ export function useMessages(
 	const [cursors, setCursors] = createSignal<Array<string | null>>(
 		visitedPages.get(untrack(listKey)) ?? [null],
 	);
-	const [nextCursor, setNextCursor] = createSignal<string | null>(null);
 	const cursor = () => cursors()[cursors().length - 1] ?? null;
+	const queryParams = (pageCursor: string | null) =>
+		getMessageQueryParams(
+			folder(),
+			mailboxId(),
+			{ ...filters(), cursor: pageCursor },
+			folderId(),
+		);
+	// Opening or closing a message mounts another copy of the list; it starts
+	// from what the last one showed rather than from an empty page.
+	const initial = untrack(() =>
+		recallMessageList(queryParams(cursor()).toString()),
+	);
+	const [messages, setMessages] = createSignal<Message[]>(
+		initial?.messages ?? [],
+	);
+	const [isLoading, setIsLoading] = createSignal(!initial);
+	const [total, setTotal] = createSignal(initial?.total ?? 0);
+	const [limit, setLimit] = createSignal(
+		initial?.limit ?? untrack(filters)?.limit ?? 25,
+	);
+	const [nextCursor, setNextCursor] = createSignal<string | null>(
+		initial?.nextCursor ?? null,
+	);
 	function showPages(pages: Array<string | null>) {
 		visitedPages.set(untrack(listKey), pages);
 		setCursors(pages);
@@ -86,31 +113,45 @@ export function useMessages(
 		let cancelled = false;
 		let refreshTimer: number | null = null;
 		let requestNumber = 0;
+		function show(data: MessageListResponse) {
+			setMessages((current) =>
+				keepUnchangedMessages(current, data.messages ?? []),
+			);
+			setTotal(data.total ?? 0);
+			setLimit(data.limit ?? untrack(filters)?.limit ?? 25);
+			setNextCursor(data.nextCursor ?? null);
+		}
 		async function loadMessages(force = false, showLoading = false) {
 			const currentRequest = ++requestNumber;
 			if (showLoading) setIsLoading(true);
 			try {
-				const params = untrack(() =>
-					getMessageQueryParams(
-						folder(),
-						mailboxId(),
-						{ ...filters(), cursor: currentCursor },
-						folderId(),
-					),
-				);
+				const params = untrack(() => queryParams(currentCursor));
 				const data = await fetchMessageList(params, force);
 				if (!cancelled && currentRequest === requestNumber) {
-					setMessages(data.messages ?? []);
-					setTotal(data.total ?? 0);
-					setLimit(data.limit ?? untrack(filters)?.limit ?? 25);
-					setNextCursor(data.nextCursor ?? null);
+					rememberMessageList(params.toString(), data);
+					// Mail arriving in a list already on screen slides in.
+					const known = new Set(untrack(messages).map((message) => message.id));
+					show(data);
+					if (force && known.size > 0)
+						enterMessageRows(
+							(data.messages ?? [])
+								.filter((message) => !known.has(message.id))
+								.flatMap((message) => message.threadMessageIds ?? [message.id]),
+						);
 				}
 			} finally {
 				if (!cancelled && currentRequest === requestNumber) setIsLoading(false);
 			}
 		}
 
-		void loadMessages(false, true);
+		const snapshot = untrack(() =>
+			recallMessageList(queryParams(currentCursor).toString()),
+		);
+		if (snapshot) {
+			show(snapshot);
+			setIsLoading(false);
+		}
+		void loadMessages(false, !snapshot);
 		function onMessagesChanged() {
 			clearMessageListCache();
 			clearMessageCountsCache();

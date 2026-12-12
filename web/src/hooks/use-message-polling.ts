@@ -1,3 +1,4 @@
+import { useNavigate } from "@solidjs/router";
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { hasSession, SESSION_CHANGED_EVENT } from "@/lib/api/session-utils";
 import type {
@@ -15,6 +16,7 @@ import {
 } from "./message-realtime-utils";
 
 export function useMessagePolling(): MessageRealtimeState {
+	const navigate = useNavigate();
 	const [notification, setNotification] = createSignal<NewMessageEvent | null>(
 		null,
 	);
@@ -118,7 +120,7 @@ export function useMessagePolling(): MessageRealtimeState {
 			dispatchMessagesChanged();
 			setNotification(event);
 			if (fromSocket) {
-				void showBrowserNewMessageNotification(event);
+				void showBrowserNewMessageNotification(event, navigate);
 				channel?.postMessage({
 					type: "notification",
 					payload,

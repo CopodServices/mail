@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} பழைய செய்தி",
 	"thread.messagesCollapsed.older.other": "{count} பழைய செய்திகள்",
 	"thread.noPreview": "முன்னோட்டம் இல்லை",
-	"thread.to": "{recipients} க்கு"
+	"thread.to": "{recipients} க்கு",
+	"toast.read": "படித்ததாகக் குறிக்கப்பட்டது",
+	"toast.unread": "படிக்காததாகக் குறிக்கப்பட்டது",
+	"toast.archived": "காப்பகப்படுத்தப்பட்டது",
+	"toast.spam": "ஸ்பேம் எனப் புகாரளிக்கப்பட்டது",
+	"toast.trashed": "குப்பைக்கு நகர்த்தப்பட்டது",
+	"toast.inbox": "இன்பாக்ஸுக்கு நகர்த்தப்பட்டது",
+	"toast.moved": "கோப்புறைக்கு நகர்த்தப்பட்டது",
+	"toast.deleted": "நிரந்தரமாக நீக்கப்பட்டது",
+	"toast.snoozed": "உறக்கநிலையில் வைக்கப்பட்டது",
+	"toast.unsnoozed": "உறக்கநிலை ரத்துசெய்யப்பட்டது"
 }

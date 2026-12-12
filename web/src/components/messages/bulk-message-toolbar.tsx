@@ -31,7 +31,7 @@ export const menuItemClass =
 export const menuLabelClass =
 	"mt-1 px-3 pb-1 pt-2 text-sm font-medium text-neutral-500";
 export const menuContentClass =
-	"z-[130] max-h-[min(24rem,var(--kb-menu-content-available-height))] w-54 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-lg";
+	"menu-enter z-[130] max-h-[min(24rem,var(--kb-menu-content-available-height))] w-54 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-lg";
 
 export function BulkMessageToolbar(props: BulkMessageToolbarProps) {
 	const { t } = useLanguage();

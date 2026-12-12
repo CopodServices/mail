@@ -2,6 +2,7 @@ import type { MessageCountsDelta } from "@/hooks/types";
 import { apiFetch } from "@/lib/api/client";
 import { setMessageStarred } from "@/lib/api/endpoints";
 import type { TranslationKey } from "@/lib/i18n/types";
+import { collapseMessageRows } from "@/lib/motion";
 import {
 	dateFromZonedFields,
 	formatUserDateTimeLocal,
@@ -9,6 +10,7 @@ import {
 	parseUserDateTimeLocal,
 	zonedDateFields,
 } from "@/lib/time/utils";
+import { showToast } from "@/lib/toast";
 
 type SnoozePreset = {
 	labelKey: TranslationKey;
@@ -59,6 +61,8 @@ export async function snoozeMessage(messageId: string, snoozedUntil: string) {
 		body: JSON.stringify({ snoozed_until: parsed.toISOString() }),
 	});
 	if (!response.ok) throw new Error("Unable to snooze message");
+	showToast("toast.snoozed");
+	await collapseMessageRows([messageId]);
 	window.dispatchEvent(new Event("copod:messages-changed"));
 }
 
@@ -71,6 +75,7 @@ export async function unsnoozeMessage(messageId: string) {
 		method: "DELETE",
 	});
 	if (!response.ok) throw new Error("Unable to unsnooze message");
+	showToast("toast.unsnoozed");
 	window.dispatchEvent(new Event("copod:messages-changed"));
 }
 

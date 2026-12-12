@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} 封较早的邮件",
 	"thread.messagesCollapsed.older.other": "{count} 封较早的邮件",
 	"thread.noPreview": "无预览",
-	"thread.to": "收件人：{recipients}"
+	"thread.to": "收件人：{recipients}",
+	"toast.read": "已标记为已读",
+	"toast.unread": "已标记为未读",
+	"toast.archived": "已归档",
+	"toast.spam": "已举报为垃圾邮件",
+	"toast.trashed": "已移至废纸篓",
+	"toast.inbox": "已移至收件箱",
+	"toast.moved": "已移至文件夹",
+	"toast.deleted": "已永久删除",
+	"toast.snoozed": "已暂停提醒",
+	"toast.unsnoozed": "已取消暂停提醒"
 }

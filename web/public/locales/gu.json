@@ -737,5 +737,15 @@
 	"thread.messagesCollapsed.older.one": "{count} જૂનો સંદેશ",
 	"thread.messagesCollapsed.older.other": "{count} જૂના સંદેશા",
 	"thread.noPreview": "કોઈ પૂર્વાવલોકન નથી",
-	"thread.to": "{recipients} ને"
+	"thread.to": "{recipients} ને",
+	"toast.read": "વાંચેલ તરીકે ચિહ્નિત",
+	"toast.unread": "ન વાંચેલ તરીકે ચિહ્નિત",
+	"toast.archived": "આર્કાઇવ કર્યું",
+	"toast.spam": "સ્પામ તરીકે રિપોર્ટ કર્યું",
+	"toast.trashed": "ટ્રેશમાં ખસેડ્યું",
+	"toast.inbox": "ઇનબૉક્સમાં ખસેડ્યું",
+	"toast.moved": "ફોલ્ડરમાં ખસેડ્યું",
+	"toast.deleted": "કાયમ માટે કાઢી નાખ્યું",
+	"toast.snoozed": "સ્નૂઝ કર્યું",
+	"toast.unsnoozed": "સ્નૂઝ રદ કર્યું"
 }

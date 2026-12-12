@@ -1,6 +1,8 @@
 import type { MessageCounts, MessageFolder } from "@/hooks/types";
 import { bulkMessageAction } from "@/lib/api/endpoints";
 import type { BulkMessageAction } from "@/lib/api/types";
+import { collapseMessageRows } from "@/lib/motion";
+import { toastAction } from "@/lib/toast";
 
 /**
  * What a folder's badge counts. Unread mail is what a reader has to act on, so
@@ -32,6 +34,8 @@ async function moveMessages(payload: {
 	).catch(() => {
 		throw new Error("Unable to move messages");
 	});
+	toastAction(payload.action);
+	await collapseMessageRows(payload.messageIds);
 	window.dispatchEvent(new Event("copod:messages-changed"));
 }
 
