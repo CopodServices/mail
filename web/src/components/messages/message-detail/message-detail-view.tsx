@@ -225,7 +225,7 @@ export function MessageDetailView(props: { messageId: string }) {
 					<>
 						<div
 							class={clsx(
-								"flex py-2 h-12 items-center px-2 border-b sticky top-0 bg-white z-40 gap-3",
+								"@container flex py-2 h-12 items-center px-2 border-b sticky top-0 bg-white z-40 gap-3",
 								scrolled() ? "border-neutral-200" : "border-transparent",
 							)}
 						>
@@ -236,7 +236,6 @@ export function MessageDetailView(props: { messageId: string }) {
 								senderAddress={v().message.fromAddr}
 								direction={v().message.direction}
 								folder={v().message.folder}
-								read={v().message.read}
 								unsubscribeUrl={v().data.unsubscribeUrl}
 								subject={v().message.subject}
 								bodyText={v().body?.textBody}

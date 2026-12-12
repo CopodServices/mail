@@ -95,7 +95,10 @@ export function MessageDetailNavigation(props: MessageDetailNavigationProps) {
 			{(ctx) => (
 				<div class="ml-auto flex shrink-0 items-center gap-2 text-neutral-500">
 					<Show when={totalUnread() > 0}>
-						<span class="mr-2 whitespace-nowrap text-xs" aria-live="polite">
+						<span
+							class="mr-2 hidden whitespace-nowrap text-xs @2xl:inline"
+							aria-live="polite"
+						>
 							{t("message.nav.unreadPosition", {
 								position: unreadOrder(),
 								total: totalUnread(),

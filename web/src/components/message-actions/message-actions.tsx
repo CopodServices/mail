@@ -1,23 +1,33 @@
+import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { useNavigate } from "@solidjs/router";
+import clsx from "clsx";
 import {
 	Archive,
 	BellOff,
 	Clock,
 	FileCode2,
+	Folder,
+	FolderInput,
 	Forward,
 	Mail,
-	MailOpen,
 	MoreVertical,
 	Reply,
 	ReplyAll,
 	ShieldAlert,
 	Trash2,
 } from "lucide-solid";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { useCompose } from "@/components/compose/compose-context";
 import { useLanguage } from "@/components/language-provider";
+import {
+	menuContentClass,
+	menuItemClass,
+	menuLabelClass,
+} from "@/components/messages/bulk-message-toolbar";
+import { useMessageListVisibility } from "@/components/messages/message-list-visibility";
 import { MessageSourceDialog } from "@/components/messages/message-source-dialog";
+import { useMailboxFolders } from "@/components/messages/use-mailbox-folders";
 import { useHotkeys, useShortcuts } from "@/components/shortcuts";
 import { useIsMobile } from "@/components/sidebar-mobile-utils";
 import { Button } from "@/components/ui/button";
@@ -48,6 +58,19 @@ export function MessageActions(props: MessageActionsProps) {
 	const { t } = useLanguage();
 	const navigate = useNavigate();
 	const isMobile = useIsMobile();
+	const list = useMessageListVisibility();
+	const folders = useMailboxFolders(() => props.mailboxId ?? undefined);
+	// The reading pane can be narrow on a wide screen (resized list, sidebar), so
+	// the toolbar collapses on its own width too, not only on the viewport's.
+	const [narrow, setNarrow] = createSignal(false);
+	const compact = () => isMobile() || narrow();
+	const observeWidth = (element: HTMLDivElement) => {
+		const observer = new ResizeObserver(([entry]) =>
+			setNarrow(entry.contentRect.width < FULL_TOOLBAR_WIDTH),
+		);
+		observer.observe(element);
+		onCleanup(() => observer.disconnect());
+	};
 	const compose = useCompose();
 	const shortcutsCtx = useShortcuts();
 	const shortcutsEnabled = () => shortcutsCtx.shortcutsEnabled;
@@ -68,13 +91,18 @@ export function MessageActions(props: MessageActionsProps) {
 	const [sourceOpen, setSourceOpen] = createSignal(false);
 	const [snoozeOpen, setSnoozeOpen] = createSignal(false);
 
-	async function runAction(action: BulkMessageAction) {
+	async function runAction(action: BulkMessageAction, folderId?: string) {
 		setMoreOpen(false);
 		setPendingAction(action);
 		setError(null);
 		try {
-			await runSingleMessageAction(props.messageId, action);
-			const redirect = getMessageActionRedirect(action);
+			await runSingleMessageAction(props.messageId, action, folderId);
+			// Staying on a message just marked unread would mark it read again, and
+			// one moved to a folder has left this list.
+			const redirect =
+				action === "unread" || action === "folder"
+					? list.backHref
+					: getMessageActionRedirect(action);
 			if (redirect) navigate(redirect);
 			refresh();
 		} catch {
@@ -236,21 +264,42 @@ export function MessageActions(props: MessageActionsProps) {
 		}
 	}
 	const disabled = () => pendingAction() !== null;
-	const markAction = (): BulkMessageAction => (props.read ? "unread" : "read");
 	const moveActions = () =>
 		getMoveMessageActions(props.folder, props.direction);
 	const menuItem =
 		"flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-100 disabled:text-neutral-400";
 	const canForward = () => !!props.message && !!props.messageMeta;
+	const canSnooze = () =>
+		props.direction === "inbound" &&
+		(props.folder === "inbox" || props.folder === "snoozed");
+	const divider = <span class="mx-1 inline-block h-5 w-px bg-gray-200" />;
+	// Opening a message marks it read, so the reader only ever offers the way back.
+	const unreadButton = () => (
+		<Tooltip label={t("common.markUnread")}>
+			<Button
+				type="button"
+				variant="ghost"
+				size="roundedSM"
+				aria-label={t("common.markUnread")}
+				disabled={disabled()}
+				onClick={() => runAction("unread")}
+			>
+				<Mail size={iconSize} />
+			</Button>
+		</Tooltip>
+	);
 
 	return (
-		<div class="flex flex-wrap items-center gap-3 text-neutral-600 flex-1 min-w-0">
+		<div
+			ref={observeWidth}
+			class="relative flex items-center gap-1 text-neutral-600 flex-1 min-w-0"
+		>
 			<Show when={error()}>
 				<span class="text-xs text-red-600">{error()}</span>
 			</Show>
 
 			<Show
-				when={!isMobile()}
+				when={!compact()}
 				fallback={
 					<>
 						<Button
@@ -285,6 +334,7 @@ export function MessageActions(props: MessageActionsProps) {
 						>
 							<ShieldAlert size={iconSize} />
 						</Button>
+						{unreadButton()}
 					</>
 				}
 			>
@@ -360,8 +410,67 @@ export function MessageActions(props: MessageActionsProps) {
 						<Trash2 size={iconSize} />
 					</Button>
 				</Tooltip>
-				<span class="h-5 mx-2 bg-gray-200 w-px inline-block" />
+				{divider}
 
+				{unreadButton()}
+				<Show when={canSnooze()}>
+					<Tooltip label={t("common.snooze")}>
+						<Button
+							type="button"
+							variant="ghost"
+							size="roundedSM"
+							aria-label={t("common.snooze")}
+							disabled={disabled()}
+							onClick={() => setSnoozeOpen(true)}
+						>
+							<Clock size={iconSize} />
+						</Button>
+					</Tooltip>
+				</Show>
+				<DropdownMenu placement="bottom-start" gutter={4}>
+					<Tooltip label={t("common.moveTo")}>
+						<DropdownMenu.Trigger
+							as={Button}
+							variant="ghost"
+							size="roundedSM"
+							aria-label={t("common.moveTo")}
+							disabled={disabled()}
+						>
+							<FolderInput size={iconSize} />
+						</DropdownMenu.Trigger>
+					</Tooltip>
+					<DropdownMenu.Portal>
+						<DropdownMenu.Content class={menuContentClass}>
+							<For each={moveActions()}>
+								{(item) => (
+									<DropdownMenu.Item
+										class={menuItemClass}
+										onSelect={() => void runAction(item.action)}
+									>
+										<Dynamic component={item.icon} size={16} />
+										{t(item.labelKey)}
+									</DropdownMenu.Item>
+								)}
+							</For>
+							<Show when={folders().length > 0}>
+								<DropdownMenu.Separator class="my-1 h-px bg-neutral-100" />
+								<div class={menuLabelClass}>{t("navigation.folders")}</div>
+								<For each={folders()}>
+									{(item) => (
+										<DropdownMenu.Item
+											class={menuItemClass}
+											onSelect={() => void runAction("folder", item.id)}
+										>
+											<Folder size={16} />
+											<span class="truncate">{item.name}</span>
+										</DropdownMenu.Item>
+									)}
+								</For>
+							</Show>
+						</DropdownMenu.Content>
+					</DropdownMenu.Portal>
+				</DropdownMenu>
+				{divider}
 				<Tooltip
 					label={
 						shortcutsEnabled() ? t("actions.replyHint") : t("message.reply")
@@ -408,26 +517,8 @@ export function MessageActions(props: MessageActionsProps) {
 						</Button>
 					</Tooltip>
 				</Show>
-
-				<Tooltip
-					label={props.read ? t("common.markUnread") : t("common.markRead")}
-				>
-					<Button
-						variant="ghost"
-						size="roundedSM"
-						aria-label={
-							props.read ? t("common.markUnread") : t("common.markRead")
-						}
-						disabled={disabled()}
-						onClick={() => runAction(markAction())}
-					>
-						<Show when={props.read} fallback={<MailOpen size={iconSize} />}>
-							<Mail size={iconSize} />
-						</Show>
-					</Button>
-				</Tooltip>
 			</Show>
-			<div class="relative" ref={moreMenu}>
+			<div class={compact() ? undefined : "relative"} ref={moreMenu}>
 				<Tooltip label={t("common.moreActions")}>
 					<Button
 						type="button"
@@ -443,8 +534,13 @@ export function MessageActions(props: MessageActionsProps) {
 				</Tooltip>
 
 				<Show when={moreOpen()}>
-					<div class="absolute right-0 top-8 z-20 w-54 rounded-xl border border-neutral-200 bg-white p-2 shadow-lg">
-						<Show when={isMobile()}>
+					<div
+						class={clsx(
+							"absolute top-8 z-20 w-54 max-h-[70vh] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-lg",
+							compact() ? "left-0" : "right-0",
+						)}
+					>
+						<Show when={compact()}>
 							<button
 								type="button"
 								class={menuItem}
@@ -480,24 +576,9 @@ export function MessageActions(props: MessageActionsProps) {
 									{t("message.forward")}
 								</button>
 							</Show>
-							<button
-								type="button"
-								class={menuItem}
-								onClick={() => void runAction(markAction())}
-							>
-								<Show when={props.read} fallback={<MailOpen class="h-4 w-4" />}>
-									<Mail class="h-4 w-4" />
-								</Show>
-								{props.read ? t("common.markUnread") : t("common.markRead")}
-							</button>
 							<hr class="my-1 border-neutral-100" />
 						</Show>
-						<Show
-							when={
-								props.direction === "inbound" &&
-								(props.folder === "inbox" || props.folder === "snoozed")
-							}
-						>
+						<Show when={compact() && canSnooze()}>
 							<button
 								type="button"
 								class={menuItem}
@@ -533,22 +614,37 @@ export function MessageActions(props: MessageActionsProps) {
 							<FileCode2 class="h-4 w-4" />
 							{t("message.showOriginal")}
 						</button>
-						<hr class="my-1 border-neutral-100" />
-						<p class="mt-1 px-3 pb-1 pt-2 text-sm font-medium text-neutral-500">
-							{t("common.moveTo")}
-						</p>
-						<For each={moveActions()}>
-							{(item) => (
-								<button
-									type="button"
-									class={menuItem}
-									onClick={() => void runAction(item.action)}
-								>
-									<Dynamic component={item.icon} size={16} />
-									{t(item.labelKey)}
-								</button>
-							)}
-						</For>
+						<Show when={compact()}>
+							<hr class="my-1 border-neutral-100" />
+							<p class={menuLabelClass}>{t("common.moveTo")}</p>
+							<For each={moveActions()}>
+								{(item) => (
+									<button
+										type="button"
+										class={menuItem}
+										onClick={() => void runAction(item.action)}
+									>
+										<Dynamic component={item.icon} size={16} />
+										{t(item.labelKey)}
+									</button>
+								)}
+							</For>
+							<For each={folders()}>
+								{(item) => (
+									<button
+										type="button"
+										class={menuItem}
+										onClick={() => {
+											setMoreOpen(false);
+											void runAction("folder", item.id);
+										}}
+									>
+										<Folder size={16} />
+										<span class="truncate">{item.name}</span>
+									</button>
+								)}
+							</For>
+						</Show>
 					</div>
 				</Show>
 			</div>
@@ -563,10 +659,10 @@ export function MessageActions(props: MessageActionsProps) {
 				open={snoozeOpen()}
 				onOpenChange={setSnoozeOpen}
 			/>
-
-			<span class="flex-1" />
 		</div>
 	);
 }
 
 const iconSize = 16;
+/** Every desktop button, the divider and the gaps between them, in pixels. */
+const FULL_TOOLBAR_WIDTH = 384;

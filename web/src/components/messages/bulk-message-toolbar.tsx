@@ -26,11 +26,11 @@ import { supportsPermanentDelete } from "@/lib/messages/permanent-delete-utils";
 import type { BulkMessageToolbarProps } from "./types";
 import { useMailboxFolders } from "./use-mailbox-folders";
 
-const menuItemClass =
+export const menuItemClass =
 	"flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-neutral-700 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-neutral-100";
-const menuLabelClass =
+export const menuLabelClass =
 	"mt-1 px-3 pb-1 pt-2 text-sm font-medium text-neutral-500";
-const menuContentClass =
+export const menuContentClass =
 	"z-[130] max-h-[min(24rem,var(--kb-menu-content-available-height))] w-54 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-lg";
 
 export function BulkMessageToolbar(props: BulkMessageToolbarProps) {

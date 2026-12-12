@@ -44,8 +44,9 @@ export function getMessageBackHref(
 export async function runSingleMessageAction(
 	messageId: string,
 	action: BulkMessageAction,
+	folderId?: string,
 ) {
-	await bulkMessageAction([messageId], action).catch(() => {
+	await bulkMessageAction([messageId], action, folderId).catch(() => {
 		throw new Error("Unable to update message");
 	});
 
@@ -69,7 +70,8 @@ export function getMoveMessageActions(
 	direction: "inbound" | "outbound",
 ): MoveMessageActionItem[] {
 	const actions: MoveMessageActionItem[] = [];
-	if ((folder === "archived" || folder === "spam") && direction === "inbound") {
+	// Anywhere but the inbox itself, including a custom folder, offers the way back.
+	if (folder !== "inbox" && folder !== "snoozed" && direction === "inbound") {
 		actions.push({
 			action: "inbox",
 			labelKey: folder === "spam" ? "common.notSpam" : "navigation.inbox",
@@ -88,7 +90,7 @@ export function getMoveMessageActions(
 			labelKey: "navigation.spam",
 			icon: ShieldAlertIcon,
 		});
-	if (status !== "trash")
+	if (folder !== "trash")
 		actions.push({
 			action: "trash",
 			labelKey: "navigation.trash",
