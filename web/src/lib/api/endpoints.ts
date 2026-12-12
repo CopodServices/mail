@@ -283,6 +283,8 @@ type ApiDraftAttachment = {
 	filename: string | null;
 	content_type: string | null;
 	size_bytes: number;
+	content_id?: string | null;
+	inline?: boolean;
 };
 
 type ApiDraft = {
@@ -357,6 +359,22 @@ export async function uploadDraftAttachments(
 		body: form,
 	});
 	if (!response.ok) throw new Error("Unable to attach the files");
+	const body = (await response.json()) as { data?: ApiDraftAttachment[] };
+	return body.data ?? [];
+}
+
+/** Stores media the body shows, each under the cid: name the HTML uses. */
+export async function uploadDraftInlineMedia(
+	id: string,
+	media: Array<{ cid: string; file: File }>,
+): Promise<ApiDraftAttachment[]> {
+	const form = new FormData();
+	for (const item of media) form.append(`inline.${item.cid}`, item.file);
+	const response = await apiFetch("/api/drafts/" + id + "/attachments", {
+		method: "POST",
+		body: form,
+	});
+	if (!response.ok) throw new Error("Unable to add the media");
 	const body = (await response.json()) as { data?: ApiDraftAttachment[] };
 	return body.data ?? [];
 }

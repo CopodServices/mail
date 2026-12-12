@@ -146,7 +146,7 @@ export function ThreadMessageActions(props: ThreadMessageActionsProps) {
 		setError(null);
 		try {
 			await runSingleMessageAction(message().id, action);
-			toastAction(action);
+			toastAction(action, [message().id]);
 		} catch (nextError) {
 			setError(
 				nextError instanceof Error

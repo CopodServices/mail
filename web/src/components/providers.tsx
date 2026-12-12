@@ -12,15 +12,18 @@ export function Providers(props: ParentProps) {
 		<BrandingProvider>
 			{props.children}
 			<ThemeSync />
-			<Toaster />
-			<Show when={realtime.notification()}>
-				{(notification) => (
-					<NewMessagePopup
-						notification={notification()}
-						onDismiss={realtime.dismissNotification}
-					/>
-				)}
-			</Show>
+			{/* One corner for everything that announces itself, so none overlap. */}
+			<div class="pointer-events-none fixed right-5 top-5 z-[140] flex w-[min(380px,calc(100vw-40px))] flex-col gap-3">
+				<Show when={realtime.notification()}>
+					{(notification) => (
+						<NewMessagePopup
+							notification={notification()}
+							onDismiss={realtime.dismissNotification}
+						/>
+					)}
+				</Show>
+				<Toaster />
+			</div>
 		</BrandingProvider>
 	);
 }

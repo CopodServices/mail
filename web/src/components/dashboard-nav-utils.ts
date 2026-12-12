@@ -34,7 +34,7 @@ async function moveMessages(payload: {
 	).catch(() => {
 		throw new Error("Unable to move messages");
 	});
-	toastAction(payload.action);
+	toastAction(payload.action, payload.messageIds);
 	await collapseMessageRows(payload.messageIds);
 	window.dispatchEvent(new Event("copod:messages-changed"));
 }

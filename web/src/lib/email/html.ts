@@ -21,6 +21,9 @@ const nameOf = (name: string) => css.ident.decode(name).toLowerCase();
 const BLOCKED_IMAGE =
 	"data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
 const RESOURCE_ATTRIBUTES = ["src", "background", "poster"];
+// Pictures, video and audio written into the body itself: nothing to fetch.
+const EMBEDDED_MEDIA =
+	/^data:(?:image\/(?:png|apng|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml)|video\/(?:mp4|webm|ogg)|audio\/(?:mpeg|mp4|ogg|wav|webm));base64,/i;
 const EDITOR_ATTRIBUTES = [
 	"data-copod-src",
 	"data-copod-background",
@@ -420,7 +423,11 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 		.querySelector("base[href]")
 		?.getAttribute("href");
 	const resource = (value: string): string | null => {
-		if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(value)) return value;
+		if (EMBEDDED_MEDIA.test(value)) return value;
+		// A part of the same message: kept on the way out, where the server sends
+		// it along. The reader has already swapped the ones it can show.
+		if ((options.forOutgoing || options.editor) && /^cid:/i.test(value))
+			return value;
 		if (
 			!options.forOutgoing &&
 			/^\/api\/messages\/[^/]+\/attachments\/[^/?]+\?preview=1$/.test(value)
@@ -591,6 +598,13 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 				element.setAttribute("rel", "noopener noreferrer");
 			}
 		}
+		// Playback is the reader's choice: controls always, never on its own.
+		if (element.tagName === "VIDEO" || element.tagName === "AUDIO") {
+			element.removeAttribute("autoplay");
+			element.setAttribute("controls", "");
+			element.setAttribute("preload", "metadata");
+			if (element.tagName === "VIDEO") element.setAttribute("playsinline", "");
+		}
 		if (element.tagName === "IMG") {
 			element.setAttribute("referrerpolicy", "no-referrer");
 			element.setAttribute("loading", "lazy");
@@ -605,6 +619,7 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 			"target",
 			"loading",
 			"referrerpolicy",
+			"playsinline",
 			...(options.forOutgoing || options.editor
 				? ["data-copod-quote", "data-copod-signature"]
 				: []),
@@ -623,13 +638,11 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 			"link",
 			"base",
 			"meta",
-			"audio",
-			"video",
-			"source",
 			"template",
 		],
 		FORBID_ATTR: ["is", "slot"],
 		ALLOW_DATA_ATTR: false,
+		ADD_DATA_URI_TAGS: ["video", "audio", "source"],
 		RETURN_DOM_FRAGMENT: true,
 	});
 	const result = document.createElement("template");

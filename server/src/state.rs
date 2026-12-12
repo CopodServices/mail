@@ -1,4 +1,5 @@
 use mail_auth::MessageAuthenticator;
+use mailcore::bimi::Verifier;
 use mailcore::config::Config;
 use mailcore::spam::SpamEngine;
 use mailcore::store::MailStore;
@@ -12,6 +13,8 @@ pub struct AppState {
     pub store: MailStore,
     /// None when DNS verification is disabled or the resolver could not start.
     pub authenticator: Option<Arc<MessageAuthenticator>>,
+    /// None when the verified-sender check is off.
+    pub verifier: Option<Arc<Verifier>>,
     /// None when spam filtering is off.
     pub spam: Option<Arc<SpamEngine>>,
     /// Bounds how many message bodies are read and scanned at once, so a burst

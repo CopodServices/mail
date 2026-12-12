@@ -1,5 +1,19 @@
 import { loadDraft } from "@/lib/api/endpoints";
-import type { ComposeDraft } from "./types";
+import type { ComposeDraft, ComposeStoredAttachment } from "./types";
+
+/** A part of a stored draft as the composer tracks it. */
+export function toStoredAttachment(
+	attachment: Awaited<ReturnType<typeof loadDraft>>["attachments"][number],
+): ComposeStoredAttachment {
+	return {
+		id: String(attachment.index),
+		filename: attachment.filename ?? "attachment",
+		size: attachment.size_bytes,
+		type: attachment.content_type ?? "application/octet-stream",
+		disposition: attachment.inline ? "inline" : "attachment",
+		contentId: attachment.content_id ?? null,
+	};
+}
 
 export async function fetchDraft(draftId: string): Promise<ComposeDraft> {
 	const draft = await loadDraft(draftId);
@@ -16,13 +30,7 @@ export async function fetchDraft(draftId: string): Promise<ComposeDraft> {
 		inReplyTo: draft.in_reply_to,
 		references: draft.references_header,
 		threadId: draft.thread_id,
-		attachments: (draft.attachments ?? []).map((attachment) => ({
-			id: String(attachment.index),
-			filename: attachment.filename ?? "attachment",
-			size: attachment.size_bytes,
-			type: attachment.content_type ?? "application/octet-stream",
-			disposition: "attachment" as const,
-		})),
+		attachments: (draft.attachments ?? []).map(toStoredAttachment),
 	};
 }
 

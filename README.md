@@ -172,6 +172,7 @@ the MTA's stored messages stay immutable.
 | MAIL_BOOTSTRAP_PASSWORD | Optional password for the seeded postmaster mailbox |
 | MAX_MESSAGE_SIZE / MAX_RECIPIENTS | Limits (25 MiB / 50) |
 | MAIL_VERIFY_AUTH | Enable SPF/DKIM/DMARC verification on inbound |
+| BIMI_VERIFY | Show a checkmark on mail from domains with a BIMI mark certificate (default on) |
 | S3_* | Endpoint, region, bucket and credentials (path style works for the mock, R2 and S3) |
 | RELAY_* | SMTP smarthost: host, port, TLS mode, AUTH and optional sender rewrite (see Relay) |
 | TLS_CERT_PATH / TLS_KEY_PATH | PEM pair enabling inbound STARTTLS |

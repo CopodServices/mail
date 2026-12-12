@@ -50,7 +50,10 @@ export function joinQuotedHtml(body: string, quoted: string | null): string {
 
 /** True when the HTML carries something other than empty blocks and whitespace. */
 export function hasMeaningfulHtml(html: string): boolean {
-	return htmlToPlainText(html).trim().length > 0 || /<img\b/i.test(html);
+	return (
+		htmlToPlainText(html).trim().length > 0 ||
+		/<(img|video|audio)\b/i.test(html)
+	);
 }
 
 /** Distinguish stored HTML markup from existing plain-text signatures. */
@@ -83,6 +86,9 @@ export function applyMailboxSignatureHtml(
 	if (previousBlock && html.includes(previousBlock))
 		return html.replace(previousBlock, nextBlock);
 	if (!nextBlock || html.includes(nextBlock)) return html;
+	// A body that already carries a signature (a reopened draft, or one edited
+	// in place) keeps it rather than collecting a second.
+	if (!previousBlock && html.includes(SIGNATURE_ATTRIBUTE)) return html;
 	return `${html}${nextBlock}`;
 }
 
@@ -138,6 +144,10 @@ function renderNode(node: Node, state: RenderState): string {
 	const tag = element.tagName.toLowerCase();
 	if (tag === "br") return "\n";
 	if (tag === "style" || tag === "script" || tag === "head") return "";
+	if (tag === "img" || tag === "video") {
+		const name = element.getAttribute(tag === "img" ? "alt" : "title");
+		return name ? `[${tag === "img" ? "image" : "video"}: ${name}]` : "";
+	}
 
 	if (tag === "ul" || tag === "ol") {
 		const next: RenderState = {

@@ -12,13 +12,19 @@ import {
 import { ContactAvatar } from "@/components/contacts/contact-avatar";
 import { useLanguage } from "@/components/language-provider";
 import { runSingleMessageAction } from "@/components/message-actions/utils";
-import type { MessageDetailResponse } from "@/components/messages/message-detail/types";
+import { MessageAttachmentCard } from "@/components/message-attachment-card";
+import { MessageAttachmentViewer } from "@/components/message-attachment-viewer";
+import type {
+	MessageAttachment,
+	MessageDetailResponse,
+} from "@/components/messages/message-detail/types";
 import {
 	fetchMessageDetail,
 	getMessageBodyDisplay,
 	resolveInlineAttachmentUrls,
 } from "@/components/messages/message-detail/utils";
 import { QuotedEmailToggle } from "@/components/messages/quoted-email-toggle";
+import { VerifiedBadge } from "@/components/messages/verified-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatUserDate } from "@/lib/time/utils";
 import { cn } from "@/lib/utils";
@@ -136,6 +142,7 @@ function ConversationMessageCard(props: ConversationMessageCardProps) {
 	// arrive from that message's own detail call when the card is first opened.
 	const [detail, setDetail] = createSignal<MessageDetailResponse | null>(null);
 	const [loadingBody, setLoadingBody] = createSignal(false);
+	const [preview, setPreview] = createSignal<MessageAttachment | null>(null);
 	const expanded = locallyExpanded;
 	const sender = () =>
 		getConversationSender(props.message, props.currentAccountName);
@@ -247,6 +254,12 @@ function ConversationMessageCard(props: ConversationMessageCardProps) {
 									)}
 								>
 									{sender()}
+									<Show when={props.message.verifiedSender}>
+										<VerifiedBadge
+											address={props.message.fromAddr}
+											class="ml-1"
+										/>
+									</Show>
 									<Show when={expanded()}>
 										<span class="text-xs ml-1 opacity-50 font-normal">
 											&lt;{senderEmail()}&gt;
@@ -303,6 +316,13 @@ function ConversationMessageCard(props: ConversationMessageCardProps) {
 				</div>
 				<Show when={expanded() && (body() || loadingBody())}>
 					<div class="pb-4 pl-16 pt-2">
+						{/* Here, not beside the name: that sits inside the expand button. */}
+						<Show when={props.message.verifiedSender}>
+							<div class="mb-2 flex items-center gap-1.5 text-xs text-neutral-500">
+								<VerifiedBadge address={props.message.fromAddr} explain />
+								{t("message.verifiedTitle")}
+							</div>
+						</Show>
 						<Show
 							when={body()}
 							fallback={
@@ -331,23 +351,25 @@ function ConversationMessageCard(props: ConversationMessageCardProps) {
 							)}
 						</Show>
 						<Show when={attachments().length > 0}>
-							<ul class="mt-4 flex flex-wrap gap-2">
+							<div class="mt-4 grid gap-2 sm:grid-cols-2">
 								<For each={attachments()}>
 									{(attachment) => (
-										<li>
-											<a
-												href={`/api/messages/${props.message.id}/attachments/${attachment.id}`}
-												class="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 hover:bg-neutral-50"
-											>
-												<Paperclip class="h-3 w-3" />
-												<span class="max-w-48 truncate">
-													{attachment.filename}
-												</span>
-											</a>
-										</li>
+										<MessageAttachmentCard
+											attachment={attachment}
+											messageId={props.message.id}
+											onPreview={setPreview}
+										/>
 									)}
 								</For>
-							</ul>
+							</div>
+							<MessageAttachmentViewer
+								attachment={preview()}
+								messageId={props.message.id}
+								open={preview() !== null}
+								onOpenChange={(open) => {
+									if (!open) setPreview(null);
+								}}
+							/>
 						</Show>
 					</div>
 				</Show>

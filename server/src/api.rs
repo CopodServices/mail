@@ -5,7 +5,7 @@ use crate::state::AppState;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -41,14 +41,20 @@ use uuid::Uuid;
 )]
 struct ApiDoc;
 
+/// A 2 MB signature picture as base64, with room for the rest of the request.
+const MAILBOX_BODY_LIMIT: usize = 4 * 1024 * 1024;
+
 pub fn router(state: AppState) -> axum::Router {
+    // axum stops a body at 2 MB by default, far below one photo or video. A
+    // message body can also carry base64 pictures, a third larger than the file.
+    let message_body_limit = state.config.max_message_size / 3 * 4 + 1024 * 1024;
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(session_router())
         .merge(messages_router())
-        .merge(mailboxes_router())
+        .merge(mailboxes_router().layer(DefaultBodyLimit::max(MAILBOX_BODY_LIMIT)))
         .merge(domains_router())
-        .merge(send_router())
-        .merge(drafts_router())
+        .merge(send_router().layer(DefaultBodyLimit::max(message_body_limit)))
+        .merge(drafts_router().layer(DefaultBodyLimit::max(message_body_limit)))
         .merge(contacts_router())
         .merge(crate::operator::router())
         .merge(crate::admin::router())
@@ -768,6 +774,8 @@ pub struct MessageResponse {
     pub spam_score: Option<f64>,
     pub spam_tags: Option<String>,
     pub spam_action: Option<String>,
+    /// The sender passed DMARC and holds a verified mark certificate.
+    pub verified_sender: bool,
     pub received_at: chrono::DateTime<chrono::Utc>,
     pub read: bool,
     pub starred: bool,
@@ -894,6 +902,7 @@ impl From<message::Model> for MessageResponse {
             spam_score: model.spam_score,
             spam_tags: model.spam_tags,
             spam_action: model.spam_action,
+            verified_sender: model.verified_sender,
             received_at: model.received_at,
             read: false,
             starred: false,
@@ -1182,18 +1191,26 @@ pub struct AttachmentResponse {
     pub content_type: Option<String>,
     /// Content-ID of an inline part, the value a body's cid: reference names.
     pub content_id: Option<String>,
+    /// Drawn inside the body, so it is not one of the message's attached files.
+    pub inline: bool,
     pub size_bytes: i64,
 }
 
 impl AttachmentResponse {
     /// The response for one MIME part of a stored message. The position doubles
     /// as the id the client fetches the bytes by.
-    fn from_part(index: usize, attachment: &body::Attachment) -> Self {
+    fn from_part(index: usize, attachment: &body::Attachment, html: Option<&str>) -> Self {
         Self {
             index,
             filename: attachment.filename.clone(),
             content_type: attachment.content_type.clone(),
             content_id: attachment.content_id.clone(),
+            inline: !attachment.attached
+                && attachment
+                    .content_id
+                    .as_deref()
+                    .zip(html)
+                    .is_some_and(|(id, html)| compose::references_cid(html, id)),
             size_bytes: attachment.bytes.len() as i64,
         }
     }
@@ -1652,7 +1669,9 @@ pub async fn get_message(
         .attachments
         .iter()
         .enumerate()
-        .map(|(index, attachment)| AttachmentResponse::from_part(index, attachment))
+        .map(|(index, attachment)| {
+            AttachmentResponse::from_part(index, attachment, parsed.html.as_deref())
+        })
         .collect();
 
     Ok((
@@ -2011,6 +2030,55 @@ fn inline_previewable(content_type: &str) -> bool {
     )
 }
 
+/// The type a file name implies, for a part its sender labelled as plain bytes.
+/// Only pictures, video, audio and PDF are guessed: nothing that runs script.
+fn media_type_from_name(filename: &str) -> Option<&'static str> {
+    let extension = filename.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "ogv" => "video/ogg",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "pdf" => "application/pdf",
+        _ => return None,
+    })
+}
+
+/// One `bytes=` range of a body this long, as inclusive offsets. A header that
+/// is not a single range is ignored (the whole body is sent); a range that
+/// starts past the end cannot be satisfied.
+fn byte_range(header: &str, length: usize) -> Option<Result<(usize, usize), ()>> {
+    let (start, end) = header.trim().strip_prefix("bytes=")?.split_once('-')?;
+    if start.is_empty() {
+        let suffix: usize = end.parse().ok()?;
+        if suffix == 0 || length == 0 {
+            return Some(Err(()));
+        }
+        return Some(Ok((length.saturating_sub(suffix), length - 1)));
+    }
+    let start: usize = start.parse().ok()?;
+    if start >= length {
+        return Some(Err(()));
+    }
+    let end = match end {
+        "" => length - 1,
+        value => value.parse::<usize>().ok()?.min(length - 1),
+    };
+    (start <= end).then_some(Ok((start, end)))
+}
+
 /// The Content-Disposition value for a part: a quoted ASCII filename with the
 /// RFC 5987 UTF-8 form appended when the name is not plain ASCII.
 fn content_disposition(kind: &str, filename: &str) -> String {
@@ -2071,6 +2139,7 @@ pub async fn get_message_attachment(
     principal: Principal,
     Path((id, index)): Path<(Uuid, usize)>,
     Query(query): Query<AttachmentQuery>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let message = repo::get_message(&state.db, id)
         .await
@@ -2088,17 +2157,46 @@ pub async fn get_message_attachment(
     let filename = attachment
         .filename
         .unwrap_or_else(|| "attachment".to_string());
-    let content_type = attachment
+    let mut content_type = attachment
         .content_type
         .unwrap_or_else(|| "application/octet-stream".to_string());
+    if content_type.eq_ignore_ascii_case("application/octet-stream")
+        && let Some(guessed) = media_type_from_name(&filename)
+    {
+        content_type = guessed.to_string();
+    }
     let inline = query.preview_requested() && inline_previewable(&content_type);
     let disposition = content_disposition(if inline { "inline" } else { "attachment" }, &filename);
-    Ok(Response::builder()
+    let mut bytes = attachment.bytes;
+    let length = bytes.len();
+    let mut response = Response::builder()
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_DISPOSITION, disposition)
-        .header("x-content-type-options", "nosniff")
-        .body(Body::from(attachment.bytes))
-        .expect("valid response"))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("x-content-type-options", "nosniff");
+    // A video player asks for the part it is about to show, and Safari will not
+    // play a source that cannot answer that.
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| byte_range(value, length));
+    match range {
+        Some(Ok((start, end))) => {
+            bytes = bytes[start..=end].to_vec();
+            response = response.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{length}"),
+            );
+        }
+        Some(Err(())) => {
+            bytes = Vec::new();
+            response = response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{length}"));
+        }
+        None => {}
+    }
+    Ok(response.body(Body::from(bytes)).expect("valid response"))
 }
 
 #[utoipa::path(
@@ -2578,43 +2676,101 @@ fn split_addresses(value: &str) -> Vec<String> {
     out
 }
 
-type OwnedAttachment = (String, String, Vec<u8>);
+struct OwnedAttachment {
+    filename: String,
+    content_type: String,
+    bytes: Vec<u8>,
+    content_id: Option<String>,
+    inline: bool,
+}
+
+/// Content-IDs the composer makes start with this: such a part exists only for
+/// the body, so it is dropped once the body no longer names it.
+const COMPOSER_CID_PREFIX: &str = "copod-";
 
 fn owned_attachments(raw: &[u8]) -> Vec<OwnedAttachment> {
     body::extract(raw)
         .attachments
         .into_iter()
-        .map(|attachment| {
-            (
-                attachment
-                    .filename
-                    .unwrap_or_else(|| "attachment".to_string()),
-                attachment
-                    .content_type
-                    .unwrap_or_else(|| "application/octet-stream".to_string()),
-                attachment.bytes,
-            )
+        .map(|attachment| OwnedAttachment {
+            filename: attachment
+                .filename
+                .unwrap_or_else(|| "attachment".to_string()),
+            content_type: attachment
+                .content_type
+                .unwrap_or_else(|| "application/octet-stream".to_string()),
+            inline: !attachment.attached && attachment.content_id.is_some(),
+            content_id: attachment.content_id,
+            bytes: attachment.bytes,
         })
         .collect()
+}
+
+/// What actually goes out: the body's data: pictures become parts, a removed
+/// picture or video is left behind, and a part the body does not name travels as
+/// a plain attached file.
+fn outgoing_parts(
+    html: Option<&str>,
+    stored: Vec<OwnedAttachment>,
+) -> (Option<String>, Vec<OwnedAttachment>) {
+    let (html, images) = match html {
+        Some(html) => {
+            let (html, images) = compose::extract_data_images(html);
+            (Some(html), images)
+        }
+        None => (None, Vec::new()),
+    };
+    let mut parts: Vec<OwnedAttachment> = stored
+        .into_iter()
+        .filter_map(|mut part| {
+            let Some(content_id) = part.content_id.as_deref() else {
+                return Some(part);
+            };
+            let named = html
+                .as_deref()
+                .is_some_and(|html| compose::references_cid(html, content_id));
+            if named {
+                return Some(part);
+            }
+            if content_id.starts_with(COMPOSER_CID_PREFIX) {
+                return None;
+            }
+            part.inline = false;
+            Some(part)
+        })
+        .collect();
+    parts.extend(images.into_iter().map(|image| OwnedAttachment {
+        filename: image.filename,
+        content_type: image.content_type,
+        bytes: image.bytes,
+        content_id: Some(image.content_id),
+        inline: true,
+    }));
+    (html, parts)
 }
 
 fn attachment_refs(owned: &[OwnedAttachment]) -> Vec<compose::Attachment<'_>> {
     owned
         .iter()
-        .map(|(filename, content_type, bytes)| compose::Attachment {
-            filename,
-            content_type,
-            bytes,
+        .map(|part| compose::Attachment {
+            filename: &part.filename,
+            content_type: &part.content_type,
+            bytes: &part.bytes,
+            content_id: part.content_id.as_deref(),
+            inline: part.inline,
         })
         .collect()
 }
 
 fn attachment_responses(raw: &[u8]) -> Vec<AttachmentResponse> {
-    body::extract(raw)
+    let parsed = body::extract(raw);
+    parsed
         .attachments
         .iter()
         .enumerate()
-        .map(|(index, attachment)| AttachmentResponse::from_part(index, attachment))
+        .map(|(index, attachment)| {
+            AttachmentResponse::from_part(index, attachment, parsed.html.as_deref())
+        })
         .collect()
 }
 
@@ -2802,6 +2958,7 @@ pub async fn create_draft(
             spam_score: Set(None),
             spam_tags: Set(None),
             spam_action: Set(None),
+            verified_sender: Set(false),
             received_at: Set(now),
         },
     )
@@ -2933,9 +3090,17 @@ pub async fn upload_draft_attachments(
         .await
         .map_err(|err| bad_request(err.to_string()))?
     {
-        if field.name() != Some("attachments") {
-            continue;
-        }
+        // "attachments" is a file to attach; "inline.<cid>" is a picture or a
+        // video the body shows.
+        let content_id = match field.name() {
+            Some("attachments") => None,
+            Some(name) => match name.strip_prefix("inline.") {
+                Some(id) if valid_composer_cid(id) => Some(id.to_string()),
+                Some(_) => return Err(bad_request("Invalid inline part name")),
+                None => continue,
+            },
+            None => continue,
+        };
         let filename = field.file_name().unwrap_or("attachment").to_string();
         let content_type = field
             .content_type()
@@ -2946,7 +3111,25 @@ pub async fn upload_draft_attachments(
             .await
             .map_err(|err| bad_request(err.to_string()))?
             .to_vec();
-        attachments.push((filename, content_type, bytes));
+        // A video is also attached as a file: most mail apps cannot play one
+        // inside the body.
+        let inline = content_id.is_some() && content_type.starts_with("image/");
+        attachments.push(OwnedAttachment {
+            filename,
+            content_type,
+            bytes,
+            content_id,
+            inline,
+        });
+    }
+    let total: usize = attachments.iter().map(|part| part.bytes.len()).sum();
+    if total > state.config.max_message_size {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Payload too large",
+            "The attached files are larger than a message can carry",
+        )
+        .code("payload_too_large"));
     }
 
     let parsed = body::extract(&current);
@@ -2974,6 +3157,14 @@ pub async fn upload_draft_attachments(
         data: attachment_responses(&raw),
     })
     .into_response())
+}
+
+fn valid_composer_cid(value: &str) -> bool {
+    value.starts_with(COMPOSER_CID_PREFIX)
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._-".contains(c))
 }
 
 #[utoipa::path(
@@ -4105,7 +4296,9 @@ pub async fn get_message_metadata(
         .attachments
         .iter()
         .enumerate()
-        .map(|(index, attachment)| AttachmentResponse::from_part(index, attachment))
+        .map(|(index, attachment)| {
+            AttachmentResponse::from_part(index, attachment, parsed.html.as_deref())
+        })
         .collect();
 
     Ok(Json(DataResponse {
@@ -4873,7 +5066,8 @@ pub async fn send(
         }
         None => (None, Vec::new()),
     };
-    let attachment_refs = attachment_refs(&draft_attachments);
+    let (html, parts) = outgoing_parts(body.html.as_deref(), draft_attachments);
+    let attachment_refs = attachment_refs(&parts);
 
     // The Message-ID is ours to build: mail-builder would fall back to the local
     // hostname, which in a container is the pod name.
@@ -4885,7 +5079,7 @@ pub async fn send(
         bcc: &body.bcc,
         subject: &body.subject,
         text: body.text.as_deref(),
-        html: body.html.as_deref(),
+        html: html.as_deref(),
         attachments: &attachment_refs,
         message_id: Some(&composed_message_id),
         // A reply keeps its conversation headers, which is what threads it at the

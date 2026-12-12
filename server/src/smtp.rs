@@ -6,6 +6,7 @@ use entity::message;
 use mailcore::address;
 use mailcore::policy::{self, AuthAction, AuthOutcome};
 use mailcore::repo;
+use mailcore::spam::SpamAction;
 use mailcore::stream::{Conn, InboundStream};
 use smtp_proto::response::generate::BitToString;
 use smtp_proto::{Request, Response};
@@ -522,6 +523,17 @@ impl Session {
             }
         }
 
+        // A checkmark vouches only for mail that passed DMARC and no filter
+        // objects to.
+        let verifiable = (self.mode == Mode::Inbound
+            && outcome.dmarc.as_deref() == Some("pass")
+            && verdict.as_ref().is_none_or(|verdict| {
+                matches!(verdict.action, SpamAction::Accept | SpamAction::Log) && !verdict.malware
+            }))
+        .then(|| parsed.as_ref().and_then(mailcore::bimi::sender_domain))
+        .flatten();
+        let mut delivered = Vec::new();
+
         // Either way a local recipient gets it in its inbox.
         for mailbox in &local {
             let copy = delivery::recipient_copy(&raw, &mailbox.address, is_blind(&mailbox.address));
@@ -532,7 +544,7 @@ impl Session {
             let quarantine = self
                 .quarantine_for(mailbox, verdict.as_ref(), &envelope_from)
                 .await;
-            if let Err(err) = delivery::store_local_with_spam(
+            match delivery::store_local_with_spam(
                 &self.state,
                 mailbox,
                 message::Direction::Inbound,
@@ -546,9 +558,17 @@ impl Session {
             )
             .await
             {
-                warn!(error = %err, "failed to store a message");
-                failed = true;
+                Ok(id) => delivered.push(id),
+                Err(err) => {
+                    warn!(error = %err, "failed to store a message");
+                    failed = true;
+                }
             }
+        }
+        if let Some(domain) = verifiable
+            && !delivered.is_empty()
+        {
+            delivery::verify_sender(&self.state, domain, delivered);
         }
 
         if !remote.is_empty() {

@@ -13,6 +13,8 @@ pub struct Attachment {
     /// embeds a picture writes it as a cid: reference, and the reader rewrites
     /// that reference to the part's bytes.
     pub content_id: Option<String>,
+    /// Sent as a file (Content-Disposition: attachment).
+    pub attached: bool,
     pub bytes: Vec<u8>,
 }
 
@@ -73,6 +75,9 @@ pub fn extract(raw: &[u8]) -> Body {
                 )
             }),
             content_id: content_id(part),
+            attached: part
+                .content_disposition()
+                .is_some_and(|disposition| disposition.ctype().eq_ignore_ascii_case("attachment")),
             bytes: part.contents().to_vec(),
         })
         .collect();

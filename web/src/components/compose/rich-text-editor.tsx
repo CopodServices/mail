@@ -1,5 +1,6 @@
 import {
 	Bold,
+	ImagePlus,
 	Italic,
 	Link2,
 	List,
@@ -16,17 +17,22 @@ import {
 	onCleanup,
 	onMount,
 	Show,
+	untrack,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { useLanguage } from "@/components/language-provider";
 import { EmailHtmlRenderer } from "@/components/messages/email-html-renderer";
 import { Tooltip } from "@/components/ui/tooltip";
-import { sanitizeEditorHtml, sanitizeEmailHtml } from "@/lib/email/html";
+import { mediaKind } from "@/lib/email/media";
 import { cn } from "@/lib/utils";
+import { fillEditor, readEditor, showMedia } from "./editor-html";
+import { EditorMediaMenu } from "./editor-media-menu";
+import { EditorMediaResizer } from "./editor-media-resizer";
 import type {
 	RichTextEditorProps,
 	ToolbarCommand,
 } from "./rich-text-editor-types";
+import { escapeHtml } from "./rich-text-utils";
 
 const COMMANDS: ToolbarCommand[] = [
 	{ command: "bold", labelKey: "editor.bold", icon: Bold },
@@ -70,14 +76,25 @@ export function RichTextEditor(props: RichTextEditorProps) {
 	const [linkOpen, setLinkOpen] = createSignal(false);
 	const [linkUrl, setLinkUrl] = createSignal("");
 	const [showQuoted, setShowQuoted] = createSignal(false);
+	const [selected, setSelected] = createSignal<HTMLElement | null>(null);
 	let savedRange: Range | null = null;
+	let mediaInput: HTMLInputElement | undefined;
+	/** The last value the DOM is known to show. */
+	let shown: string | null = null;
+	const urls = () => props.media?.urls ?? new Map<string, string>();
 
 	// Keep the DOM in step with the value without resetting the caret on every keystroke.
 	createEffect(() => {
 		const value = props.value;
-		if (!editor) return;
-		const safeValue = sanitizeEditorHtml(value);
-		if (editor.innerHTML !== safeValue) editor.innerHTML = safeValue;
+		if (!editor || value === shown) return;
+		shown = value;
+		setSelected(null);
+		fillEditor(editor, value, untrack(urls));
+	});
+
+	createEffect(() => {
+		const current = urls();
+		if (editor) showMedia(editor, current);
 	});
 
 	onMount(() => {
@@ -100,12 +117,56 @@ export function RichTextEditor(props: RichTextEditorProps) {
 	});
 
 	function emit() {
+		if (!editor) return;
 		// Export validated original resource addresses, never the blocked preview placeholders.
-		props.onChange(
-			sanitizeEmailHtml(editor?.innerHTML ?? "", {
-				forOutgoing: true,
-			}) ?? "",
-		);
+		const value = readEditor(editor);
+		shown = value;
+		props.onChange(value);
+	}
+
+	/** Where the caret is, when it is inside the writing area. */
+	function caret(): Range | null {
+		const selection = window.getSelection();
+		if (!selection?.rangeCount) return null;
+		const range = selection.getRangeAt(0);
+		return editor?.contains(range.commonAncestorContainer)
+			? range.cloneRange()
+			: null;
+	}
+
+	async function insertMedia(files: File[]) {
+		if (!props.media || props.disabled || files.length === 0) return;
+		const at = caret() ?? savedRange;
+		const items = await props.media.add(files);
+		if (!editor || items.length === 0) return;
+		const html = items
+			.map((item) => {
+				const name = escapeHtml(item.name);
+				const source = `src="${escapeHtml(item.src)}"${item.cid ? ` data-copod-cid="${escapeHtml(item.cid)}"` : ""}`;
+				return item.kind === "video"
+					? `<div><video ${source} controls preload="metadata" title="${name}" style="max-width:100%"></video></div><div><br></div>`
+					: `<img ${source} alt="${name}" style="max-width:100%;height:auto">`;
+			})
+			.join("");
+		const template = document.createElement("template");
+		template.innerHTML = html;
+		if (at && editor.contains(at.commonAncestorContainer)) {
+			const last = template.content.lastChild;
+			at.deleteContents();
+			at.insertNode(template.content);
+			if (last) at.setStartAfter(last);
+			at.collapse(true);
+			window.getSelection()?.removeAllRanges();
+			window.getSelection()?.addRange(at);
+		} else {
+			// No caret: ahead of the signature, where the writing goes.
+			editor.insertBefore(
+				template.content,
+				editor.querySelector("[data-copod-signature]"),
+			);
+		}
+		showMedia(editor, urls());
+		emit();
 	}
 
 	function run(command: string, commandValue?: string) {
@@ -153,6 +214,13 @@ export function RichTextEditor(props: RichTextEditorProps) {
 
 	function onPaste(event: ClipboardEvent) {
 		event.preventDefault();
+		const media = Array.from(event.clipboardData?.files ?? []).filter(
+			mediaKind,
+		);
+		if (props.media && media.length > 0) {
+			void insertMedia(media);
+			return;
+		}
 		const text = event.clipboardData?.getData("text/plain") ?? "";
 		document.execCommand("insertText", false, text);
 	}
@@ -171,7 +239,8 @@ export function RichTextEditor(props: RichTextEditorProps) {
 				<div
 					ref={(el) => {
 						editor = el;
-						el.innerHTML = sanitizeEditorHtml(props.value);
+						shown = props.value;
+						fillEditor(el, props.value, urls());
 					}}
 					id={props.id}
 					role="textbox"
@@ -179,16 +248,36 @@ export function RichTextEditor(props: RichTextEditorProps) {
 					aria-label={t("editor.messageBody")}
 					contentEditable={!props.disabled}
 					data-placeholder={props.placeholder}
-					onInput={emit}
+					onInput={() => {
+						// Typing can delete the selected picture.
+						if (selected()?.isConnected === false) setSelected(null);
+						emit();
+					}}
 					onBlur={emit}
 					onPaste={onPaste}
 					onKeyDown={onKeyDown}
+					onClick={(event) => {
+						const target = event.target as HTMLElement;
+						setSelected(
+							props.media && target.matches("img, video") ? target : null,
+						);
+					}}
 					class={cn(
 						"email-body max-w-none px-4 py-3 text-sm text-neutral-900 outline-none",
 						"min-h-32 empty:before:pointer-events-none empty:before:text-neutral-400 empty:before:content-[attr(data-placeholder)]",
 						props.disabled && "cursor-not-allowed opacity-60",
+						props.areaClass,
 					)}
 				/>
+				<Show when={selected()} keyed>
+					{(element) => (
+						<EditorMediaResizer
+							element={element}
+							editor={editor!}
+							onResize={emit}
+						/>
+					)}
+				</Show>
 				<Show when={props.quotedHtml}>
 					{(quoted) => (
 						<div class="px-4 pb-3">
@@ -214,6 +303,15 @@ export function RichTextEditor(props: RichTextEditorProps) {
 					)}
 				</Show>
 			</div>
+			<Show when={selected()}>
+				{(element) => (
+					<EditorMediaMenu
+						element={element()}
+						onChange={emit}
+						onClose={() => setSelected(null)}
+					/>
+				)}
+			</Show>
 			{props.footerContent}
 			<div class="relative flex items-center gap-0.5 border-t border-neutral-100 px-4 py-3">
 				{props.toolbarStart}
@@ -249,6 +347,39 @@ export function RichTextEditor(props: RichTextEditorProps) {
 						<Link2 class="h-4 w-4" />
 					</button>
 				</Tooltip>
+				<Show when={props.media}>
+					{(media) => (
+						<>
+							<input
+								ref={mediaInput}
+								type="file"
+								multiple
+								accept={media().accept}
+								class="hidden"
+								onChange={(event) => {
+									const files = Array.from(event.currentTarget.files ?? []);
+									event.currentTarget.value = "";
+									void insertMedia(files);
+								}}
+							/>
+							<Tooltip label={t("editor.insertMedia")}>
+								<button
+									type="button"
+									aria-label={t("editor.insertMedia")}
+									disabled={props.disabled}
+									onMouseDown={(event) => event.preventDefault()}
+									onClick={() => {
+										savedRange = caret();
+										mediaInput?.click();
+									}}
+									class={toolbarButton}
+								>
+									<ImagePlus class="h-4 w-4" />
+								</button>
+							</Tooltip>
+						</>
+					)}
+				</Show>
 				<Tooltip label={t("editor.clearFormatting")}>
 					<button
 						type="button"

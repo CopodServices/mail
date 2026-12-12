@@ -84,6 +84,7 @@ fn test_config() -> Config {
         max_recipients: 10,
         // Keep the test offline: no DNS lookups.
         verify_auth: false,
+        verify_bimi: false,
         queue_interval_secs: 5,
         max_attempts: 3,
         s3: S3Config {
@@ -138,6 +139,7 @@ async fn stores_inbound_mail_to_s3_and_postgres() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -243,6 +245,7 @@ async fn files_over_threshold_inbound_as_spam() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: Some(engine),
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -348,6 +351,7 @@ async fn relays_submission_through_the_smarthost() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -583,6 +587,7 @@ async fn a_blind_recipient_is_named_by_their_own_copy() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -703,6 +708,7 @@ async fn sends_a_reply_with_its_conversation_headers() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -880,6 +886,7 @@ async fn enforces_the_mailbox_storage_quota() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -1024,6 +1031,7 @@ async fn sessions_scope_a_mailbox_and_the_operator_key_manages_tenants() {
         config: config.clone(),
         store,
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -1660,6 +1668,7 @@ async fn auto_forwards_an_arriving_message_once() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -1883,6 +1892,7 @@ async fn preview_serves_only_renderable_attachments_inline() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -2171,6 +2181,7 @@ async fn deleting_a_mailbox_takes_its_messages_and_objects() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -2248,6 +2259,7 @@ async fn a_message_without_its_object_reads_as_gone() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -2324,6 +2336,7 @@ async fn imap_reads_the_inbox_and_applies_flags() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -2492,6 +2505,7 @@ async fn pop3_downloads_and_deletes_the_drop() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -2724,6 +2738,7 @@ async fn operator_views_cover_stats_queue_and_domains() {
         config: config.clone(),
         store: MailStore::new(&config.s3).expect("object store"),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -2937,6 +2952,7 @@ async fn rbac_scopes_sub_admins_and_blocks_escalation() {
         config: config.clone(),
         store: MailStore::new(&config.s3).unwrap(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -3440,6 +3456,7 @@ async fn a_user_without_a_mailbox_administers_but_never_reads_mail() {
         config: config.clone(),
         store: MailStore::new(&config.s3).unwrap(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -3667,6 +3684,7 @@ async fn domain_limits_cap_mailboxes_and_the_quota_operators_divide() {
         config: config.clone(),
         store: MailStore::new(&config.s3).unwrap(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -3926,6 +3944,7 @@ async fn enforces_the_domain_storage_quota() {
         config: config.clone(),
         store: store.clone(),
         authenticator: None,
+        verifier: None,
         spam: None,
         data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
         tls: None,
@@ -4002,6 +4021,175 @@ async fn enforces_the_domain_storage_quota() {
         let _ = repo::delete_message(&db, message.id).await;
     }
     let _ = repo::delete_mailbox(&db, &address).await;
+    let _ = entity::domain::Entity::delete_many()
+        .filter(entity::domain::Column::Name.eq(domain))
+        .exec(&db)
+        .await;
+}
+
+#[tokio::test]
+async fn drafts_carry_large_and_inline_media_into_the_sent_message() {
+    if std::env::var("MAIL_TEST_INTEGRATION").is_err() {
+        eprintln!("skipping: set MAIL_TEST_INTEGRATION=1 with the compose stack running");
+        return;
+    }
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let config = Arc::new(test_config());
+    let db = Database::connect(&config.database_url)
+        .await
+        .expect("connect");
+    Migrator::up(&db, None).await.expect("migrate");
+    let store = MailStore::new(&config.s3).expect("object store");
+    let api_token = make_key(&db, "it-media", &all_permissions(), true, &[]).await;
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+        store: store.clone(),
+        authenticator: None,
+        verifier: None,
+        spam: None,
+        data_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        tls: None,
+        events: tokio::sync::broadcast::channel(16).0,
+    };
+    let domain = format!("media-{}.example", Uuid::now_v7().simple());
+    repo::ensure_domain(&db, &domain).await.unwrap();
+    let address = format!("me@{domain}");
+    let mailbox = repo::create_mailbox(&db, &address, "secret").await.unwrap();
+
+    let call = |method: &'static str, uri: String, headers: Vec<(&str, String)>, body: Vec<u8>| {
+        let app = crate::api::router(state.clone());
+        let mut request = Request::builder()
+            .method(method)
+            .header("authorization", format!("Bearer {api_token}"))
+            .uri(uri);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        async move {
+            let response = app
+                .oneshot(request.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, headers, bytes.to_vec())
+        }
+    };
+    let json = || vec![("content-type", "application/json".to_string())];
+    let data =
+        |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["data"].clone();
+
+    let (status, _, body) = call(
+        "POST",
+        "/api/drafts".to_string(),
+        json(),
+        serde_json::json!({ "from": address, "to": address, "subject": "media" })
+            .to_string()
+            .into_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let draft = data(&body)["id"].as_str().unwrap().to_string();
+
+    // A 3 MB video (beyond axum's own 2 MB default), a GIF for the body and a
+    // GIF attached as a file.
+    let video = vec![7u8; 3 * 1024 * 1024];
+    let gif = b"GIF89a-animated".to_vec();
+    let mut form = Vec::new();
+    for (name, filename, content_type, bytes) in [
+        ("inline.copod-clip@inline", "clip.mp4", "video/mp4", &video),
+        ("inline.copod-pic@inline", "pic.gif", "image/gif", &gif),
+        ("inline.copod-gone@inline", "gone.gif", "image/gif", &gif),
+        ("attachments", "file.gif", "image/gif", &gif),
+    ] {
+        form.extend_from_slice(
+            format!("--xyz\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n")
+                .as_bytes(),
+        );
+        form.extend_from_slice(bytes);
+        form.extend_from_slice(b"\r\n");
+    }
+    form.extend_from_slice(b"--xyz--\r\n");
+    let (status, _, body) = call(
+        "POST",
+        format!("/api/drafts/{draft}/attachments"),
+        vec![(
+            "content-type",
+            "multipart/form-data; boundary=xyz".to_string(),
+        )],
+        form,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(data(&body).as_array().unwrap().len(), 4);
+
+    let html = concat!(
+        "<video src=\"cid:copod-clip@inline\"></video>",
+        "<img src=\"cid:copod-pic@inline\">",
+        "<img src=\"data:image/png;base64,aGk=\">"
+    );
+    let (status, _, body) = call(
+        "POST",
+        "/api/send".to_string(),
+        json(),
+        serde_json::json!({
+            "from": address, "to": [address], "subject": "media",
+            "html": html, "text": "media", "draft_id": draft,
+        })
+        .to_string()
+        .into_bytes(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let sent = entity::message::Entity::find()
+        .filter(entity::message::Column::MailboxId.eq(mailbox.id))
+        .filter(entity::message::Column::Direction.eq(message::Direction::Inbound))
+        .one(&db)
+        .await
+        .unwrap()
+        .expect("delivered");
+    let (_, _, body) = call("GET", format!("/api/messages/{}", sent.id), json(), vec![]).await;
+    let detail = data(&body);
+    let parts = detail["attachments"].as_array().unwrap();
+    let find = |name: &str| parts.iter().find(|part| part["filename"] == name);
+    assert_eq!(parts.len(), 4, "{parts:?}");
+    assert!(find("gone.gif").is_none(), "a removed picture stays behind");
+    assert_eq!(find("clip.mp4").unwrap()["inline"], false);
+    assert_eq!(find("pic.gif").unwrap()["inline"], true);
+    assert_eq!(find("file.gif").unwrap()["inline"], false);
+    assert_eq!(find("image-1.png").unwrap()["inline"], true);
+    assert!(!detail["html"].as_str().unwrap().contains("data:"));
+
+    let index = find("clip.mp4").unwrap()["index"].as_u64().unwrap();
+    let (status, headers, body) = call(
+        "GET",
+        format!("/api/messages/{}/attachments/{index}?preview=1", sent.id),
+        vec![("range", "bytes=10-19".to_string())],
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, vec![7u8; 10]);
+    assert_eq!(
+        headers["content-range"],
+        format!("bytes 10-19/{}", video.len())
+    );
+
+    let _ = repo::delete_mailbox(&db, &mailbox.address).await;
     let _ = entity::domain::Entity::delete_many()
         .filter(entity::domain::Column::Name.eq(domain))
         .exec(&db)

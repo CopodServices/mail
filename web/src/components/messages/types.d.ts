@@ -32,6 +32,17 @@ export type MessageListRowProps = {
 		action: RowMessageAction,
 	) => Promise<void>;
 	dragMessageIds: string[];
+	/** Rows ticked in the list, for a right-click on one of them. */
+	selectionCount: number;
+	onSelectionAction: (
+		action: BulkMessageAction,
+		folderId?: string,
+	) => Promise<void>;
+	onMoveMessage: (
+		messageId: string,
+		action: BulkMessageAction,
+		folderId?: string,
+	) => Promise<void>;
 };
 
 export type RowMessageAction = "archive" | "trash" | "read" | "unread";

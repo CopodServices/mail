@@ -132,7 +132,7 @@ export function MessageActions(props: MessageActionsProps) {
 							? "archived"
 							: action,
 				);
-			toastAction(action);
+			toastAction(action, [props.messageId]);
 			refresh();
 		} catch {
 			setError(t("actions.error.update"));
@@ -151,7 +151,7 @@ export function MessageActions(props: MessageActionsProps) {
 		setError(null);
 		try {
 			await runSingleMessageAction(props.messageId, "delete");
-			toastAction("delete");
+			toastAction("delete", [props.messageId]);
 			// Nothing is left to show.
 			navigate(list.backHref);
 			refresh();

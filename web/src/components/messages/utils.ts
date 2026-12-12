@@ -20,11 +20,7 @@ import {
 	getUserTimeZone,
 	zonedDateFields,
 } from "@/lib/time/utils";
-import type {
-	EmailPageTitleInput,
-	MessageFolderConfig,
-	PageRange,
-} from "./types";
+import type { MessageFolderConfig, PageRange } from "./types";
 
 export function getMessageParty(
 	message: Message,
@@ -136,23 +132,6 @@ export function getMailboxAddress(
 ): string | null {
 	if (!mailbox) return null;
 	return `${mailbox.localPart}@${mailbox.hostname}`;
-}
-
-function getEmailPageTitleCount(total: number, unread: number): number {
-	return unread > 0 ? unread : total;
-}
-
-export function formatEmailPageTitle({
-	location,
-	total,
-	unread,
-	emailAddress,
-	inbox = location === "Inbox",
-}: EmailPageTitleInput): string {
-	if (inbox) return unread > 0 ? `${location} (${unread})` : location;
-	const count = getEmailPageTitleCount(total, unread);
-	const suffix = emailAddress ? ` - ${emailAddress}` : "";
-	return `${location} (${count})${suffix}`;
 }
 
 export async function runBulkMessageAction(

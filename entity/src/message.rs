@@ -50,6 +50,8 @@ pub struct Model {
     pub spam_score: Option<f64>,
     pub spam_tags: Option<String>,
     pub spam_action: Option<String>,
+    /// Passed DMARC from a domain holding a verified mark certificate.
+    pub verified_sender: bool,
     pub received_at: chrono::DateTime<Utc>,
 }
 

@@ -7,6 +7,7 @@ import type {
 	MessageListResponse,
 	ThreadMessage,
 } from "@/hooks/types";
+import { rememberMessage } from "@/lib/messages/known-messages";
 
 /**
  * The mail API is the source of truth. These adapters translate its responses
@@ -36,6 +37,7 @@ type ApiMessage = {
 	spam_score?: number | null;
 	spam_tags?: string | null;
 	spam_action?: string | null;
+	verified_sender?: boolean;
 };
 
 type ApiMessageList = {
@@ -56,6 +58,8 @@ type ApiAttachment = {
 	filename: string | null;
 	content_type: string | null;
 	content_id?: string | null;
+	/** Drawn inside the body, so not listed as an attached file. */
+	inline?: boolean;
 	size_bytes: number;
 };
 
@@ -81,6 +85,12 @@ function spamVerdictOf(
 
 function toMessage(dto: ApiMessage): Message {
 	const folder = dto.folder as MessageFolder;
+	rememberMessage(dto.id, {
+		subject: dto.subject,
+		from: dto.header_from ?? dto.envelope_from,
+		to: dto.envelope_to,
+		direction: dto.direction,
+	});
 	return {
 		id: dto.id,
 		userId: dto.mailbox_id ?? "",
@@ -103,6 +113,7 @@ function toMessage(dto: ApiMessage): Message {
 		sendError: dto.send_error ?? null,
 		spamScore: dto.spam_score ?? null,
 		spamVerdict: spamVerdictOf(dto.spam_action),
+		verifiedSender: dto.verified_sender ?? false,
 		spamSignals: dto.spam_tags ?? null,
 		threadId: dto.message_id,
 		createdAt: dto.received_at,
@@ -171,7 +182,9 @@ export function toMessageAttachment(
 	const contentId = attachment.content_id?.trim() || null;
 	return {
 		contentId,
-		disposition: contentId ? ("inline" as const) : ("attachment" as const),
+		disposition: attachment.inline
+			? ("inline" as const)
+			: ("attachment" as const),
 		filename: attachment.filename ?? "attachment",
 		// A stored message's parts are addressed by position in the message.
 		id: String(attachment.index),

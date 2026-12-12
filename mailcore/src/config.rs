@@ -92,6 +92,9 @@ pub struct Config {
     pub max_message_size: usize,
     pub max_recipients: usize,
     pub verify_auth: bool,
+    /// Check senders for the verified checkmark, which fetches their
+    /// certificates over HTTPS. Needs `verify_auth`.
+    pub verify_bimi: bool,
     pub queue_interval_secs: u64,
     pub max_attempts: i32,
     pub s3: S3Config,
@@ -135,6 +138,7 @@ impl Config {
             max_message_size: number("MAX_MESSAGE_SIZE", 25 * 1024 * 1024usize),
             max_recipients: number("MAX_RECIPIENTS", 50usize),
             verify_auth: flag("MAIL_VERIFY_AUTH", true),
+            verify_bimi: flag("BIMI_VERIFY", true),
             queue_interval_secs: number("QUEUE_INTERVAL_SECS", 5u64),
             max_attempts: number("RELAY_MAX_ATTEMPTS", 8i32),
             s3: S3Config {

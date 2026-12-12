@@ -1,5 +1,9 @@
 use anyhow::{Context, Result};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use mail_builder::headers::address::Address;
+use mail_builder::headers::content_type::ContentType;
+use mail_builder::mime::MimePart;
 
 /// The header values the composer was given, as RFC5322 addresses.
 ///
@@ -52,6 +56,10 @@ pub struct Attachment<'a> {
     pub filename: &'a str,
     pub content_type: &'a str,
     pub bytes: &'a [u8],
+    /// The name a body's cid: reference uses for this part.
+    pub content_id: Option<&'a str>,
+    /// Drawn inside the body rather than listed as a file.
+    pub inline: bool,
 }
 
 /// Everything the composer needs to build a message or a stored draft.
@@ -105,23 +113,156 @@ pub fn build(message: &Compose<'_>) -> Result<Vec<u8>> {
     if let Some(references) = message.references {
         builder = builder.references(references);
     }
-    if let Some(text) = message.text {
-        builder = builder.text_body(text);
-    }
-    if let Some(html) = message.html {
-        builder = builder.html_body(html);
-    }
-    for attachment in message.attachments {
-        builder = builder.attachment(
-            attachment.content_type,
-            attachment.filename,
-            attachment.bytes.to_vec(),
-        );
+    if message.attachments.iter().any(|a| a.content_id.is_some()) {
+        builder = builder.body(body_with_parts(message));
+    } else {
+        if let Some(text) = message.text {
+            builder = builder.text_body(text);
+        }
+        if let Some(html) = message.html {
+            builder = builder.html_body(html);
+        }
+        for attachment in message.attachments {
+            builder = builder.attachment(
+                attachment.content_type,
+                attachment.filename,
+                attachment.bytes.to_vec(),
+            );
+        }
     }
 
     builder
         .write_to_vec()
         .context("failed to build the message")
+}
+
+/// One binary part. A file is offered for download; an inline part is drawn by
+/// the body, and keeps its name on the content type.
+fn binary_part<'a>(attachment: &Attachment<'a>) -> MimePart<'a> {
+    let bytes = attachment.bytes.to_vec();
+    let part = if attachment.inline {
+        MimePart::new(
+            ContentType::new(attachment.content_type).attribute("name", attachment.filename),
+            bytes,
+        )
+        .inline()
+    } else {
+        MimePart::new(attachment.content_type, bytes).attachment(attachment.filename)
+    };
+    match attachment.content_id {
+        Some(content_id) => part.cid(content_id),
+        None => part,
+    }
+}
+
+/// The MIME tree of a message whose body embeds parts: inline parts sit in
+/// multipart/related beside the HTML that names them, and files follow in
+/// multipart/mixed.
+fn body_with_parts<'a>(message: &Compose<'a>) -> MimePart<'a> {
+    let (mut related, files): (Vec<_>, Vec<_>) = message
+        .attachments
+        .iter()
+        .partition(|a| a.inline && a.content_id.is_some() && message.html.is_some());
+
+    let html = message.html.map(|html| {
+        let html = MimePart::new("text/html", html);
+        if related.is_empty() {
+            return html;
+        }
+        let mut parts = vec![html];
+        parts.extend(related.drain(..).map(binary_part));
+        MimePart::new("multipart/related", parts)
+    });
+    let text = message.text.map(|text| MimePart::new("text/plain", text));
+    let content = match (text, html) {
+        (Some(text), Some(html)) => MimePart::new("multipart/alternative", vec![text, html]),
+        (Some(part), None) | (None, Some(part)) => part,
+        (None, None) => MimePart::new("text/plain", "\n"),
+    };
+    if files.is_empty() {
+        return content;
+    }
+    let mut parts = vec![content];
+    parts.extend(files.into_iter().map(binary_part));
+    MimePart::new("multipart/mixed", parts)
+}
+
+/// Whether the body draws the part with this Content-ID.
+pub fn references_cid(html: &str, content_id: &str) -> bool {
+    [content_id.to_string(), content_id.replace('@', "%40")]
+        .iter()
+        .any(|name| {
+            let needle = format!("cid:{name}");
+            html.match_indices(&needle).any(|(start, _)| {
+                // A longer id that merely starts with this one is another part.
+                !matches!(
+                    html[start + needle.len()..].chars().next(),
+                    Some(next) if next.is_ascii_alphanumeric() || "@._-%".contains(next)
+                )
+            })
+        })
+}
+
+/// A picture that was written into the HTML as a data: URL.
+pub struct DataImage {
+    pub content_id: String,
+    pub content_type: String,
+    pub filename: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Turns every `src="data:image/...;base64,..."` into a cid: reference and the
+/// part it names. Gmail and Outlook do not draw data: URLs, but they do draw
+/// inline parts, so a signature picture arrives visible.
+pub fn extract_data_images(html: &str) -> (String, Vec<DataImage>) {
+    const PREFIX: &str = "src=\"data:image/";
+    let mut out = String::with_capacity(html.len());
+    let mut images: Vec<DataImage> = Vec::new();
+    let mut seen = std::collections::HashMap::new();
+    let mut rest = html;
+    while let Some(start) = rest.find(PREFIX) {
+        let value_start = start + "src=\"".len();
+        let Some(length) = rest[value_start..].find('"') else {
+            break;
+        };
+        let value = &rest[value_start..value_start + length];
+        out.push_str(&rest[..value_start]);
+        rest = &rest[value_start + length..];
+
+        if let Some(content_id) = seen.get(value) {
+            out.push_str(&format!("cid:{content_id}"));
+            continue;
+        }
+        let decoded = value
+            .strip_prefix("data:")
+            .and_then(|value| value.split_once(";base64,"))
+            .and_then(|(content_type, data)| {
+                let subtype = content_type.strip_prefix("image/")?;
+                if !subtype
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+                {
+                    return None;
+                }
+                let bytes = STANDARD.decode(data).ok()?;
+                Some((content_type, subtype, bytes))
+            });
+        let Some((content_type, subtype, bytes)) = decoded else {
+            out.push_str(value);
+            continue;
+        };
+        let content_id = format!("copod-{}@inline", uuid::Uuid::now_v7().simple());
+        out.push_str(&format!("cid:{content_id}"));
+        seen.insert(value, content_id.clone());
+        images.push(DataImage {
+            content_id,
+            content_type: content_type.to_string(),
+            filename: format!("image-{}.{subtype}", images.len() + 1),
+            bytes,
+        });
+    }
+    out.push_str(rest);
+    (out, images)
 }
 
 #[cfg(test)]
@@ -196,6 +337,8 @@ mod tests {
                 filename: "note.txt",
                 content_type: "text/plain",
                 bytes: b"hi",
+                content_id: None,
+                inline: false,
             }],
             message_id: Some("id@example.test"),
             in_reply_to: Some("root@example.test"),
@@ -215,5 +358,63 @@ mod tests {
         assert_eq!(parsed.attachments.len(), 1);
         assert_eq!(parsed.attachments[0].filename.as_deref(), Some("note.txt"));
         assert_eq!(parsed.attachments[0].bytes, b"hi");
+    }
+
+    #[test]
+    fn nests_an_inline_image_beside_the_html_and_lists_a_video_as_a_file() {
+        let html = "<img src=\"cid:copod-a@inline\"><video src=\"cid:copod-b@inline\"></video>";
+        let raw = build(&Compose {
+            from: "alice@example.test",
+            to: &["bob@example.test".to_string()],
+            cc: &[],
+            bcc: &[],
+            subject: "Media",
+            text: Some("media"),
+            html: Some(html),
+            attachments: &[
+                Attachment {
+                    filename: "a.gif",
+                    content_type: "image/gif",
+                    bytes: b"GIF89a",
+                    content_id: Some("copod-a@inline"),
+                    inline: true,
+                },
+                Attachment {
+                    filename: "b.mp4",
+                    content_type: "video/mp4",
+                    bytes: b"video",
+                    content_id: Some("copod-b@inline"),
+                    inline: false,
+                },
+            ],
+            message_id: None,
+            in_reply_to: None,
+            references: None,
+        })
+        .unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("multipart/related"), "{text}");
+        let body = crate::body::extract(&raw);
+        assert_eq!(body.attachments.len(), 2, "{text}");
+        assert_eq!(
+            body.attachments[0].content_id.as_deref(),
+            Some("copod-a@inline")
+        );
+        assert_eq!(body.attachments[0].filename.as_deref(), Some("a.gif"));
+        assert_eq!(body.attachments[0].bytes, b"GIF89a");
+        assert!(!body.attachments[0].attached);
+        assert!(body.attachments[1].attached);
+        assert_eq!(body.html.as_deref(), Some(html));
+    }
+
+    #[test]
+    fn turns_data_images_into_referenced_parts() {
+        let html = "<img src=\"data:image/gif;base64,R0lGODlh\"><img src=\"data:image/gif;base64,R0lGODlh\">";
+        let (rewritten, images) = extract_data_images(html);
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].bytes, b"GIF89a");
+        assert_eq!(rewritten.matches("cid:").count(), 2);
+        assert!(references_cid(&rewritten, &images[0].content_id));
+        assert!(!references_cid("<img src=\"cid:ab\">", "a"));
     }
 }

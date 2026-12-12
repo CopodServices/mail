@@ -160,6 +160,9 @@ impl SpamEngine {
             || config.scanners.tika.is_some()
             || config.rules_url.is_some();
         let http = if needs_http {
+            // reqwest is built without a TLS provider of its own and panics on
+            // build when none is installed. An earlier install is fine.
+            let _ = rustls::crypto::ring::default_provider().install_default();
             reqwest::Client::builder()
                 .timeout(Duration::from_millis(config.scanners.timeout_ms.max(500)))
                 .build()

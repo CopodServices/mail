@@ -24,7 +24,10 @@ export function BulkMessageSelectionPane(props: BulkMessageSelectionPaneProps) {
 				true,
 				folderId,
 			);
-			toastAction(action);
+			toastAction(
+				action,
+				props.selectedMessages.map((message) => message.id),
+			);
 			props.onClearSelection();
 		} finally {
 			setPending(false);

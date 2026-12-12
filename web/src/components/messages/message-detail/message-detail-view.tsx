@@ -31,10 +31,12 @@ import { ThreadMessageActions } from "@/components/messages/thread-message-actio
 import { useLatestMessagesFirst } from "@/components/messages/use-latest-messages-first";
 import { useMessageThread } from "@/components/messages/use-message-thread";
 import { useShowFullRecipientAddresses } from "@/components/messages/use-show-full-recipient-addresses";
+import { VerifiedBadge } from "@/components/messages/verified-badge";
 import { MessageDetailSkeleton } from "@/components/page-skeletons";
 import { PreviousMessage } from "@/components/previous-message";
 import { splitEmailAddressList } from "@/lib/email/address";
 import { playEnter } from "@/lib/motion";
+import { setOpenSubject } from "@/lib/page-title";
 import { formatUserDate } from "@/lib/time/utils";
 import { extractCloudAttachments } from "./cloud-attachment-utils";
 import { SpamScoreDetails } from "./spam-score-details";
@@ -72,6 +74,12 @@ export function MessageDetailView(props: { messageId: string }) {
 		() => props.messageId,
 		loading,
 	);
+
+	createEffect(() => {
+		const message = data()?.message;
+		setOpenSubject(message ? message.subject || t("list.noSubject") : null);
+	});
+	onCleanup(() => setOpenSubject(null));
 
 	let content: HTMLDivElement | undefined;
 	createEffect(
@@ -163,6 +171,10 @@ export function MessageDetailView(props: { messageId: string }) {
 			message,
 			body,
 			attachments,
+			// Pictures the body draws are part of it, not files to list.
+			files: attachments.filter(
+				(attachment) => attachment.disposition === "attachment",
+			),
 			scheduledAt,
 			currentThreadMessage,
 			currentAccountName,
@@ -328,7 +340,13 @@ export function MessageDetailView(props: { messageId: string }) {
 																name={v().fromName}
 															/>
 														</Show>
-													</b>{" "}
+													</b>
+													<Show when={v().message.verifiedSender}>
+														<VerifiedBadge
+															address={v().message.fromAddr}
+															explain
+														/>
+													</Show>{" "}
 													<span class="text-neutral-500 text-xs flex-1 overflow-hidden text-ellipsis min-w-0">
 														&lt;{v().fromAddress}&gt;
 													</span>
@@ -460,15 +478,15 @@ export function MessageDetailView(props: { messageId: string }) {
 											</div>
 										</section>
 									</Show>
-									<Show when={v().attachments.length > 0}>
+									<Show when={v().files.length > 0}>
 										<section class="mt-8 border-t border-neutral-100 py-6 pl-16">
 											<h2 class="mb-3 text-sm font-semibold text-neutral-900">
 												{t("message.attachments", {
-													count: v().attachments.length,
+													count: v().files.length,
 												})}
 											</h2>
 											<div class="grid gap-2 sm:grid-cols-2">
-												<For each={v().attachments}>
+												<For each={v().files}>
 													{(attachment) => (
 														<MessageAttachmentCard
 															attachment={attachment}

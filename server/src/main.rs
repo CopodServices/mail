@@ -113,12 +113,21 @@ async fn run(workers: usize) -> anyhow::Result<()> {
         ))
     };
 
+    let verifier = match &authenticator {
+        Some(authenticator) if config.verify_auth && config.verify_bimi => {
+            let resolver = Arc::new(authenticator.resolver().clone());
+            Some(Arc::new(mailcore::bimi::Verifier::new(resolver)?))
+        }
+        _ => None,
+    };
+
     let (events, _) = tokio::sync::broadcast::channel(256);
     let state = AppState {
         db,
         config: config.clone(),
         store: store.clone(),
         authenticator,
+        verifier,
         spam,
         data_slots: Arc::new(tokio::sync::Semaphore::new(16)),
         tls,

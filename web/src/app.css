@@ -130,14 +130,20 @@ pre {
 @keyframes toast-enter {
 	from {
 		opacity: 0;
-		transform: translateY(16px) scale(0.96);
+		transform: translateX(calc(100% + 20px));
 	}
 }
 
 @keyframes toast-leave {
 	to {
 		opacity: 0;
-		transform: translateY(8px);
+		transform: translateX(32px);
+	}
+}
+
+@keyframes toast-timer {
+	to {
+		transform: scaleX(0);
 	}
 }
 
@@ -156,6 +162,11 @@ pre {
 	animation: toast-leave 160ms ease-in both;
 }
 
+.toast-timer {
+	transform-origin: left;
+	animation: toast-timer linear both;
+}
+
 .menu-enter {
 	transform-origin: var(--kb-menu-content-transform-origin, top);
 	animation: menu-enter 130ms ease-out both;
@@ -164,6 +175,7 @@ pre {
 @media (prefers-reduced-motion: reduce) {
 	.toast-enter,
 	.toast-leave,
+	.toast-timer,
 	.menu-enter {
 		animation: none;
 	}

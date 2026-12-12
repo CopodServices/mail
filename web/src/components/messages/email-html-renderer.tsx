@@ -10,6 +10,7 @@ const BASE_STYLE = `
 .email-quote-toggle > summary::-webkit-details-marker { display:none; }
 .email-quote-toggle > summary::before { content:'•••'; }
 .email-quote-content { display:flow-root; }
+video, audio { max-width:100%; }
 `;
 
 export function EmailHtmlRenderer(props: {

@@ -3,6 +3,7 @@ import { type JSX, Suspense } from "solid-js";
 import { ComposeProvider } from "@/components/compose/compose-context";
 import { FloatingComposer } from "@/components/compose/floating-composer";
 import { DashboardNav } from "@/components/dashboard-nav";
+import { DocumentTitle } from "@/components/document-title";
 import { MailSearchProvider } from "@/components/mail-search/mail-search-context";
 import { MailSearchInput } from "@/components/mail-search/mail-search-input";
 import { MailboxProvider } from "@/components/mailbox-provider";
@@ -65,6 +66,7 @@ export function DashboardShell(props: {
 										</div>
 									</div>
 									<FloatingComposer />
+									<DocumentTitle />
 								</div>
 							</ShortcutsProvider>
 						</MailSearchProvider>

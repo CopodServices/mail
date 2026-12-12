@@ -23,6 +23,8 @@ export type MessageDirection = "inbound" | "outbound";
 
 export type Message = {
 	id: string;
+	/** The sender passed DMARC and holds a verified mark certificate. */
+	verifiedSender?: boolean;
 	userId: string;
 	mailboxId: string | null;
 	folderId: string | null;

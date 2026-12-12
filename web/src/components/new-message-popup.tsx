@@ -8,7 +8,7 @@ import type { NewMessagePopupProps } from "./new-message-popup-types";
 export function NewMessagePopup(props: NewMessagePopupProps) {
 	const { t } = useLanguage();
 	return (
-		<div class="fixed right-5 top-5 z-[100] w-[min(380px,calc(100vw-40px))] rounded-xl bg-white p-4 shadow-xl">
+		<div class="toast-enter pointer-events-auto rounded-xl border border-neutral-200 bg-white p-4 shadow-xl">
 			<div class="flex items-start gap-3">
 				<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700">
 					<Mail class="h-5 w-5" />

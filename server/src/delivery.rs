@@ -9,6 +9,22 @@ use sea_orm::{NotSet, Set};
 use std::borrow::Cow;
 use uuid::Uuid;
 
+/// Checks an authenticated sender's mark in the background, so a slow server of
+/// theirs never holds up delivery, then marks the copies just stored.
+pub fn verify_sender(state: &AppState, domain: String, ids: Vec<Uuid>) {
+    let Some(verifier) = state.verifier.clone() else {
+        return;
+    };
+    let db = state.db.clone();
+    tokio::spawn(async move {
+        if verifier.is_verified(&domain).await
+            && let Err(err) = repo::mark_verified_sender(&db, &ids).await
+        {
+            tracing::warn!(error = %err, "failed to mark a verified sender");
+        }
+    });
+}
+
 /// Stores a message in a local mailbox and indexes it in PostgreSQL.
 ///
 /// The envelope recipient is this mailbox for mail delivered here, or the
@@ -133,6 +149,7 @@ pub async fn store_local_with_spam(
             spam_score: Set(verdict.map(|verdict| verdict.score as f64)),
             spam_tags: Set(verdict.map(|verdict| verdict.tags_summary())),
             spam_action: Set(verdict.map(|verdict| verdict.action.as_str().to_string())),
+            verified_sender: Set(false),
             received_at: Set(now),
         },
     )

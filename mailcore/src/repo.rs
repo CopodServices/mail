@@ -656,6 +656,18 @@ pub async fn count_pending(db: &DatabaseConnection) -> Result<u64> {
     Ok(count)
 }
 
+/// Marks delivered copies as coming from a verified sender. Copies filed as
+/// spam are left alone: a checkmark there would lend them trust.
+pub async fn mark_verified_sender(db: &DatabaseConnection, ids: &[Uuid]) -> Result<()> {
+    message::Entity::update_many()
+        .col_expr(message::Column::VerifiedSender, Expr::value(true))
+        .filter(message::Column::Id.is_in(ids.iter().copied()))
+        .filter(message::Column::Status.eq(message::Status::Stored))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

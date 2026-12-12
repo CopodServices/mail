@@ -35,10 +35,16 @@ import {
 	saveDraft,
 	sendMessage,
 	uploadDraftAttachments,
+	uploadDraftInlineMedia,
 } from "@/lib/api/endpoints";
 import { formatEmailAddress, getEmailAddress } from "@/lib/email/address";
+import { resolveEmailCidUrls } from "@/lib/email/html";
+import { inlineAttachmentUrls } from "@/lib/email/inline-attachments";
+import { mediaKind, prepareInlineImage } from "@/lib/email/media";
+import { showToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { ComposeAttachmentPolicy } from "./attachment-policy-types";
+import type { ComposerView, ComposerWindow } from "./compose-context";
 import { RecipientInput } from "./recipient-input";
 import {
 	completeRecipientEntry,
@@ -47,6 +53,7 @@ import {
 	recipientsToHeader,
 } from "./recipient-utils";
 import { RichTextEditor } from "./rich-text-editor";
+import type { InsertedMedia } from "./rich-text-editor-types";
 import {
 	applyMailboxSignatureHtml,
 	hasMeaningfulHtml,
@@ -61,7 +68,7 @@ import type {
 	ComposeStoredAttachment,
 	ComposeThreading,
 } from "./types";
-import { fetchDraft, formatAttachmentSize } from "./utils";
+import { fetchDraft, formatAttachmentSize, toStoredAttachment } from "./utils";
 
 type Toast = { type: "success" | "error"; message: string } | null;
 
@@ -75,13 +82,22 @@ const headerButton =
 export function ComposeForm(props: {
 	mode?: "page" | "popup";
 	draftIdToLoad?: string | null;
+	/** The dock slot a popup lives in. */
+	window?: ComposerWindow;
 	onClose?: () => void;
 }) {
 	const { t } = useLanguage();
 	const navigate = useNavigate();
 	const mailbox = useSelectedMailbox();
 	const mode = () => props.mode ?? "page";
-	const [draftId, setDraftId] = createSignal<string | null>(null);
+	const idPrefix = () => `${mode()}-${props.window?.key ?? 0}`;
+	const [draftId, setDraftIdSignal] = createSignal<string | null>(null);
+	// Which mailbox this window writes from. It is its own, so choosing a sender
+	// in one window never changes another, or the folder being read.
+	const [ownMailboxId, setOwnMailboxId] = createSignal<string | null>(null);
+	const currentMailbox = () =>
+		mailbox.mailboxes.find((item) => item.id === ownMailboxId()) ??
+		mailbox.selectedMailbox;
 	const [to, setTo] = createSignal<string[]>([]);
 	const [cc, setCc] = createSignal<string[]>([]);
 	const [bcc, setBcc] = createSignal<string[]>([]);
@@ -103,8 +119,10 @@ export function ComposeForm(props: {
 			warnThresholdBytes: 12_500_000,
 		});
 	const [draggingFiles, setDraggingFiles] = createSignal(false);
-	const [modalMode, setModalMode] = createSignal(false);
-	const [minimized, setMinimized] = createSignal(false);
+	const view = () => props.window?.view() ?? "normal";
+	const minimized = () => view() === "minimized";
+	const modalMode = () => view() === "expanded";
+	const setView = (next: ComposerView) => props.window?.setView(next);
 	const [toast, setToast] = createSignal<Toast>(null);
 	const [loading, setLoading] = createSignal(false);
 	const [loadingDraft, setLoadingDraft] = createSignal(false);
@@ -122,6 +140,23 @@ export function ComposeForm(props: {
 	let attachmentInput: HTMLInputElement | undefined;
 	let fileDragDepth = 0;
 	let previousSignature = "";
+	/** The draft id as of the last write, ahead of the next render. */
+	let savedDraftId: string | null = null;
+	let writes: Promise<unknown> = Promise.resolve();
+	let pendingSave: (() => void) | null = null;
+
+	function setDraftId(id: string | null) {
+		savedDraftId = id;
+		setDraftIdSignal(id);
+		props.window?.bindDraft(id);
+	}
+
+	// Saves and uploads rewrite the same stored message, so they take turns.
+	function enqueue<T>(task: () => Promise<T>): Promise<T> {
+		const next = writes.then(task, task);
+		writes = next.catch(() => {});
+		return next;
+	}
 
 	createEffect(() => {
 		if (!mailbox.selectedMailbox && mailbox.mailboxes.length === 1)
@@ -147,8 +182,13 @@ export function ComposeForm(props: {
 			.catch(() => {});
 	});
 
+	createEffect(() => {
+		if (!ownMailboxId() && mailbox.selectedMailbox)
+			setOwnMailboxId(mailbox.selectedMailbox.id);
+	});
+
 	const senderAddresses = createMemo(() => {
-		const selected = mailbox.selectedMailbox;
+		const selected = currentMailbox();
 		if (!selected) return [];
 		return selected.senderAddresses?.length
 			? selected.senderAddresses
@@ -162,15 +202,17 @@ export function ComposeForm(props: {
 			return addresses.map((address) => ({ mailbox: item, address }));
 		}),
 	);
-	const fromAddr = () =>
-		mailbox.selectedMailbox && selectedFrom()
-			? formatEmailAddress(selectedFrom(), mailbox.selectedMailbox.displayName)
+	const fromAddr = () => {
+		const current = currentMailbox();
+		return current && selectedFrom()
+			? formatEmailAddress(selectedFrom(), current.displayName)
 			: "";
+	};
 	// A recipient typed as a bare mailbox name belongs to the domain the sender
 	// writes from, so `maya` means maya@example.test rather than nothing.
 	const recipientDomain = () =>
 		getEmailAddress(selectedFrom()).split("@")[1] ??
-		mailbox.selectedMailbox?.hostname ??
+		currentMailbox()?.hostname ??
 		"";
 
 	createEffect(() => {
@@ -228,11 +270,7 @@ export function ComposeForm(props: {
 				);
 				setHtml(stored.body);
 				setQuotedHtml(stored.quoted);
-				setStoredAttachments(
-					draft.attachments?.filter(
-						(item) => item.disposition === "attachment",
-					) ?? [],
-				);
+				setStoredAttachments(draft.attachments ?? []);
 				setLoadedDraftMailboxId(draft.mailboxId);
 				setLoadedDraftFrom(getEmailAddress(draft.fromAddr).toLowerCase());
 			})
@@ -249,11 +287,7 @@ export function ComposeForm(props: {
 
 	createEffect(() => {
 		const loadedId = loadedDraftMailboxId();
-		if (!loadedId) return;
-		if (mailbox.selectedMailbox?.id === loadedId) return;
-
-		const draftMailbox = mailbox.mailboxes.find((item) => item.id === loadedId);
-		if (draftMailbox) mailbox.setSelectedMailbox(draftMailbox);
+		if (loadedId) setOwnMailboxId(loadedId);
 	});
 
 	createEffect(() => {
@@ -266,12 +300,12 @@ export function ComposeForm(props: {
 		on(
 			[
 				loadingDraft,
-				() => mailbox.selectedMailbox?.id,
-				() => mailbox.selectedMailbox?.signature,
+				() => currentMailbox()?.id,
+				() => currentMailbox()?.signature,
 			],
 			() => {
 				if (loadingDraft()) return;
-				const nextSignature = mailbox.selectedMailbox?.signature ?? "";
+				const nextSignature = currentMailbox()?.signature ?? "";
 				const previous = previousSignature;
 				setHtml((current) =>
 					applyMailboxSignatureHtml(current, previous, nextSignature),
@@ -281,62 +315,83 @@ export function ComposeForm(props: {
 		),
 	);
 
+	/** Everything the draft holds, as it stands now. */
+	function draftPayload(): DraftInput {
+		const fullHtml = joinQuotedHtml(html(), quotedHtml());
+		const currentThreading = threading();
+		return {
+			mailbox_id: currentMailbox()?.id ?? null,
+			from: fromAddr(),
+			to: recipientsToHeader(to()),
+			cc: recipientsToHeader(cc()),
+			bcc: recipientsToHeader(bcc()),
+			subject: subject(),
+			html: fullHtml,
+			text: htmlToPlainText(fullHtml),
+			in_reply_to: currentThreading?.inReplyTo ?? null,
+			references_header: currentThreading?.references ?? null,
+			thread_id: currentThreading?.threadId ?? null,
+		};
+	}
+
+	/** The draft to upload into, saving one first when there is none yet. */
+	async function ensureDraft(): Promise<string> {
+		if (savedDraftId) return savedDraftId;
+		const id = await saveDraft(draftPayload());
+		setDraftId(id);
+		return id;
+	}
+
 	// Autosave the draft shortly after the last edit.
 	createEffect(() => {
-		const recipientsTo = to();
-		const recipientsCc = cc();
-		const recipientsBcc = bcc();
-		const currentSubject = subject();
-		const currentHtml = html();
-		const currentQuoted = quotedHtml();
-		const currentThreading = threading();
+		const payload = draftPayload();
 		const currentDraftId = draftId();
-		const from = fromAddr();
-		const selectedId = mailbox.selectedMailbox?.id ?? null;
-		const signature = mailbox.selectedMailbox?.signature?.trim() ?? "";
-		const bodyContent = htmlToPlainText(currentHtml).trim();
-		const signatureOnly = bodyContent === signature;
+		const signature = htmlToPlainText(
+			applyMailboxSignatureHtml("", "", currentMailbox()?.signature),
+		).trim();
+		const bodyContent = htmlToPlainText(html()).trim();
 		const hasContent =
-			recipientsTo.length > 0 ||
-			recipientsCc.length > 0 ||
-			recipientsBcc.length > 0 ||
-			currentSubject.trim() ||
-			currentQuoted ||
-			(bodyContent && !signatureOnly);
-		if (!from || !hasContent || loadingDraft()) return;
-		if (saveTimer) clearTimeout(saveTimer);
+			to().length > 0 ||
+			cc().length > 0 ||
+			bcc().length > 0 ||
+			subject().trim() ||
+			quotedHtml() ||
+			(bodyContent && bodyContent !== signature);
+		if (!payload.from || !hasContent || loadingDraft()) return;
 
 		const generation = draftGeneration;
-		saveTimer = setTimeout(async () => {
-			const payload: DraftInput = {
-				mailbox_id: selectedId,
-				from,
-				to: recipientsToHeader(recipientsTo),
-				cc: recipientsToHeader(recipientsCc),
-				bcc: recipientsToHeader(recipientsBcc),
-				subject: currentSubject,
-				html: joinQuotedHtml(currentHtml, currentQuoted),
-				text: htmlToPlainText(joinQuotedHtml(currentHtml, currentQuoted)),
-				in_reply_to: currentThreading?.inReplyTo ?? null,
-				references_header: currentThreading?.references ?? null,
-				thread_id: currentThreading?.threadId ?? null,
-			};
-			try {
-				const savedId = await saveDraft(payload, currentDraftId);
+		const save = () => {
+			pendingSave = null;
+			void enqueue(async () => {
+				if (generation !== draftGeneration) return;
+				const savedId = await saveDraft(
+					payload,
+					savedDraftId ?? currentDraftId,
+				);
 				if (generation !== draftGeneration) {
-					void deleteDraft(savedId);
+					await deleteDraft(savedId);
 					return;
 				}
-				setDraftId(savedId);
-			} catch {
+				if (savedId !== savedDraftId) setDraftId(savedId);
+			}).catch(() => {
 				// The composer keeps working; the next edit retries the save.
-			}
-		}, 900);
+			});
+		};
+		pendingSave = save;
+		if (saveTimer) clearTimeout(saveTimer);
+		saveTimer = setTimeout(save, 900);
 
 		onCleanup(() => {
 			if (saveTimer) clearTimeout(saveTimer);
 		});
 	});
+
+	/** Closing keeps the draft, the last keystrokes included. */
+	function close() {
+		if (saveTimer) clearTimeout(saveTimer);
+		pendingSave?.();
+		props.onClose?.();
+	}
 
 	function resetForm() {
 		setDraftId(null);
@@ -348,9 +403,7 @@ export function ComposeForm(props: {
 		setThreading(null);
 		setStoredAttachments([]);
 		setSubject("");
-		setHtml(
-			applyMailboxSignatureHtml("", "", mailbox.selectedMailbox?.signature),
-		);
+		setHtml(applyMailboxSignatureHtml("", "", currentMailbox()?.signature));
 		setQuotedHtml(null);
 		setAttachments([]);
 		setScheduledAt(null);
@@ -392,7 +445,7 @@ export function ComposeForm(props: {
 		const fullHtml = joinQuotedHtml(html(), quotedHtml());
 		let wasScheduled = false;
 		const sendDraft: DraftInput = {
-			mailbox_id: mailbox.selectedMailbox?.id ?? null,
+			mailbox_id: currentMailbox()?.id ?? null,
 			from: fromAddr(),
 			to: recipientsToHeader(resolvedTo),
 			cc: recipientsToHeader(resolvedCc),
@@ -405,19 +458,22 @@ export function ComposeForm(props: {
 			thread_id: threading()?.threadId ?? null,
 		};
 		try {
+			// No autosave may land once the draft has become the sent message.
+			if (saveTimer) clearTimeout(saveTimer);
+			draftGeneration += 1;
+			pendingSave = null;
 			// Pending files must reach the server before the message goes out.
-			let attachedDraftId = draftId();
-			if (attachments().length > 0) {
-				if (!attachedDraftId) {
-					attachedDraftId = await saveDraft(sendDraft);
-					setDraftId(attachedDraftId);
-				}
-				await uploadDraftAttachments(
-					attachedDraftId,
+			const attachedDraftId = await enqueue(async () => {
+				if (attachments().length === 0) return savedDraftId;
+				if (!savedDraftId) setDraftId(await saveDraft(sendDraft));
+				const stored = await uploadDraftAttachments(
+					savedDraftId!,
 					attachments().map((item) => item.file),
 				);
+				setStoredAttachments(stored.map(toStoredAttachment));
 				setAttachments([]);
-			}
+				return savedDraftId;
+			});
 			const outcome = await sendMessage({
 				from: fromAddr(),
 				to: resolvedTo,
@@ -438,20 +494,35 @@ export function ComposeForm(props: {
 			return;
 		}
 		setLoading(false);
+		window.dispatchEvent(new Event("copod:messages-changed"));
+		if (mode() === "popup") {
+			// Like Gmail, a sent message takes its window with it.
+			showToast(wasScheduled ? "compose.scheduled" : "compose.sent", {
+				message: {
+					subject: sendDraft.subject ?? null,
+					from: fromAddr(),
+					to: sendDraft.to ?? "",
+					direction: "outbound",
+				},
+			});
+			props.onClose?.();
+			return;
+		}
 		resetForm();
 		setToast({
 			type: "success",
 			message: wasScheduled ? t("compose.scheduled") : t("compose.sent"),
 		});
-		window.dispatchEvent(new Event("copod:messages-changed"));
 	}
 
 	async function deleteDraftAndClose() {
 		if (saveTimer) clearTimeout(saveTimer);
 		draftGeneration += 1;
+		pendingSave = null;
 		setDeletingDraft(true);
+		await writes;
 
-		const id = draftId();
+		const id = savedDraftId;
 		if (id) {
 			try {
 				await deleteDraft(id);
@@ -474,30 +545,106 @@ export function ComposeForm(props: {
 	}
 
 	async function removeStoredAttachment(attachmentId: string) {
-		const id = draftId();
-		if (!id) return;
 		try {
-			const remaining = await removeDraftAttachment(id, attachmentId);
-			setStoredAttachments(
-				remaining.map((attachment) => ({
-					id: String(attachment.index),
-					filename: attachment.filename ?? "attachment",
-					size: attachment.size_bytes,
-					type: attachment.content_type ?? "application/octet-stream",
-					disposition: "attachment" as const,
-				})),
-			);
+			await enqueue(async () => {
+				if (!savedDraftId) return;
+				const remaining = await removeDraftAttachment(
+					savedDraftId,
+					attachmentId,
+				);
+				setStoredAttachments(remaining.map(toStoredAttachment));
+			});
 		} catch {
 			setToast({ type: "error", message: t("compose.error.removeAttachment") });
 		}
 	}
 
-	function addAttachments(files: FileList | null) {
+	/** The URL that serves each part of the draft the body names by cid:. */
+	const mediaUrls = createMemo(() => {
+		const id = draftId();
+		if (!id) return new Map<string, string>();
+		return inlineAttachmentUrls(
+			id,
+			storedAttachments().filter((item) => item.contentId),
+		);
+	});
+
+	/** Parts the body shows are edited in the body, not listed as files. */
+	const listedAttachments = createMemo(() => {
+		const body = `${html()}${quotedHtml() ?? ""}`;
+		return storedAttachments().filter(
+			(item) =>
+				!item.contentId ||
+				(!item.contentId.startsWith("copod-") &&
+					!body.includes(`cid:${item.contentId}`)),
+		);
+	});
+
+	/**
+	 * Stores pasted or inserted media in the draft and tells the editor how to
+	 * draw it. What the browser cannot read as a picture is attached instead.
+	 */
+	async function addMedia(files: File[]): Promise<InsertedMedia[]> {
+		const ready: Array<{ cid: string; file: File; kind: "image" | "video" }> =
+			[];
+		const unreadable: File[] = [];
+		for (const file of files) {
+			const kind = mediaKind(file);
+			const prepared =
+				kind === "image" ? await prepareInlineImage(file) : kind && file;
+			if (kind && prepared)
+				ready.push({
+					cid: `copod-${crypto.randomUUID()}@inline`,
+					file: prepared,
+					kind,
+				});
+			else unreadable.push(file);
+		}
+		if (unreadable.length > 0) addAttachments(unreadable);
+		if (ready.length === 0) return [];
+		const total = [
+			...storedAttachments().map((item) => item.size),
+			...attachments().map((item) => item.file.size),
+			...ready.map((item) => item.file.size),
+		].reduce((sum, size) => sum + size, 0);
+		const max = attachmentPolicy().maxMb;
+		if (total > max * 1_000_000) {
+			setToast({
+				type: "error",
+				message: t("compose.error.totalSize", { max }),
+			});
+			return [];
+		}
+		try {
+			return await enqueue(async () => {
+				const id = await ensureDraft();
+				const stored = (await uploadDraftInlineMedia(id, ready)).map(
+					toStoredAttachment,
+				);
+				setStoredAttachments(stored);
+				const urls = inlineAttachmentUrls(
+					id,
+					stored.filter((item) => item.contentId),
+				);
+				return ready.map((item) => ({
+					kind: item.kind,
+					cid: item.cid,
+					src: urls.get(item.cid) ?? "",
+					name: item.file.name,
+				}));
+			});
+		} catch {
+			setToast({ type: "error", message: t("compose.error.addMedia") });
+			return [];
+		}
+	}
+
+	function addAttachments(files: FileList | File[] | null) {
 		if (!files) return;
 		const nextFiles = Array.from(files);
 		const policy = attachmentPolicy();
 		const nextCount =
-			storedAttachments().length + attachments().length + nextFiles.length;
+			listedAttachments().length + attachments().length + nextFiles.length;
 		const totalSize =
 			storedAttachments().reduce((total, item) => total + item.size, 0) +
 			[
@@ -564,8 +711,7 @@ export function ComposeForm(props: {
 		);
 		if (!option) return;
 		setSelectedFrom(option.address);
-		if (mailbox.selectedMailbox?.id !== option.mailbox.id)
-			mailbox.setSelectedMailbox(option.mailbox);
+		setOwnMailboxId(option.mailbox.id);
 	}
 
 	const sizeWarning = () =>
@@ -575,10 +721,10 @@ export function ComposeForm(props: {
 		].some((size) => size > attachmentPolicy().warnThresholdBytes);
 
 	const attachmentContent = (
-		<Show when={attachments().length > 0 || storedAttachments().length > 0}>
+		<Show when={attachments().length > 0 || listedAttachments().length > 0}>
 			<div>
 				<div class="flex min-w-0 flex-nowrap gap-2 overflow-x-auto overflow-y-hidden px-3 py-2">
-					<For each={storedAttachments()}>
+					<For each={listedAttachments()}>
 						{(attachment) => (
 							<div class={attachmentChip} title={t("compose.carriedOver")}>
 								<FileText class="h-4 w-4 shrink-0 text-neutral-500" />
@@ -632,14 +778,17 @@ export function ComposeForm(props: {
 		</Show>
 	);
 
-	const frameClass = () =>
-		mode() === "popup"
-			? minimized()
-				? "fixed bottom-0 right-8 z-40 flex h-9 w-[min(260px,calc(100vw-32px))] flex-col overflow-hidden rounded-t-lg border border-neutral-200 bg-white shadow-2xl"
-				: modalMode()
-					? "fixed left-1/2 top-1/2 z-50 flex h-[86vh] w-[min(860px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg bg-white shadow-2xl"
-					: "fixed bottom-0 right-8 z-40 flex h-[min(520px,calc(100vh-88px))] w-[min(560px,calc(100vw-32px))] flex-col overflow-hidden rounded-t-lg border border-neutral-200 bg-white shadow-2xl"
-			: "relative flex h-full min-h-[720px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm";
+	const frameClass = () => {
+		if (mode() !== "popup")
+			return "relative flex h-full min-h-[720px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm";
+		const frame =
+			"pointer-events-auto flex flex-col overflow-hidden bg-white shadow-2xl";
+		if (minimized())
+			return `${frame} relative h-9 w-[min(260px,calc(100vw-32px))] shrink-0 rounded-t-lg border border-neutral-200`;
+		if (modalMode())
+			return `${frame} fixed left-1/2 top-1/2 z-50 h-[86vh] w-[min(980px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-lg`;
+		return `${frame} relative h-[min(520px,calc(100vh-88px))] w-[min(520px,calc(100vw-32px))] shrink-0 rounded-t-lg border border-neutral-200 max-md:fixed max-md:inset-0 max-md:z-50 max-md:h-dvh max-md:w-full max-md:rounded-none`;
+	};
 	const isReply = () => !!threading()?.inReplyTo;
 	const isForward = () => !isReply() && /^fwd?:/i.test(subject());
 	const title = () =>
@@ -652,13 +801,16 @@ export function ComposeForm(props: {
 					: draftId()
 						? t("compose.title.saved")
 						: t("compose.title.new");
-	const dialogOpen = () => modalMode() && !minimized();
+	const dialogOpen = () => modalMode();
 	const toggleLabel = "rounded px-1 hover:text-neutral-800";
 
 	return (
 		<>
 			<Show when={mode() === "popup" && dialogOpen()}>
-				<div class="fixed inset-0 z-40 bg-neutral-950/65" aria-hidden="true" />
+				<div
+					class="pointer-events-auto fixed inset-0 z-40 bg-neutral-950/65"
+					aria-hidden="true"
+				/>
 			</Show>
 			<Show when={toast()}>
 				{(current) => (
@@ -683,7 +835,7 @@ export function ComposeForm(props: {
 				onKeyDown={(event) => {
 					if (dialogOpen() && event.key === "Escape") {
 						event.preventDefault();
-						setModalMode(false);
+						setView("normal");
 					}
 				}}
 				on:dragenter={{
@@ -719,22 +871,36 @@ export function ComposeForm(props: {
 						{t("compose.dropFiles")}
 					</div>
 				</Show>
-				<div class="flex h-9 shrink-0 items-center justify-between bg-neutral-800 text-white dark:bg-neutral-100 px-4 text-sm font-medium">
-					<span class="flex min-w-0 items-center gap-2 truncate  dark:text-neutral-900">
+				<div
+					class="flex h-9 shrink-0 items-center justify-between bg-neutral-800 text-white dark:bg-neutral-100 px-4 text-sm font-medium"
+					onClick={(event) => {
+						if (mode() !== "popup") return;
+						// composedPath, not target: a button swaps its icon before this runs,
+						// which leaves the clicked node detached from the button.
+						const fromButton = event
+							.composedPath()
+							.some((node) => node instanceof HTMLButtonElement);
+						if (fromButton) return;
+						setView(minimized() ? "normal" : "minimized");
+					}}
+				>
+					<span class="flex min-w-0 flex-1 items-center gap-2 dark:text-neutral-900">
 						<Show when={isReply()}>
 							<Reply class="h-3.5 w-3.5 text-neutral-300" />
 						</Show>
 						<Show when={isForward()}>
 							<Forward class="h-3.5 w-3.5 text-neutral-300" />
 						</Show>
-						{title()}
+						<span class="truncate">
+							{(!loadingDraft() && subject().trim()) || title()}
+						</span>
 					</span>
 					<Show when={mode() === "popup"}>
 						<div class="flex shrink-0 items-center gap-3 text-neutral-300">
 							<button
 								type="button"
 								onClick={() => {
-									setMinimized((current) => !current);
+									setView(minimized() ? "normal" : "minimized");
 									setDraggingFiles(false);
 								}}
 								aria-label={
@@ -751,10 +917,7 @@ export function ComposeForm(props: {
 							</button>
 							<button
 								type="button"
-								onClick={() => {
-									if (minimized()) setMinimized(false);
-									setModalMode((current) => !current);
-								}}
+								onClick={() => setView(modalMode() ? "normal" : "expanded")}
 								aria-label={
 									modalMode()
 										? t("compose.restoreFloating")
@@ -776,7 +939,7 @@ export function ComposeForm(props: {
 							</button>
 							<button
 								type="button"
-								onClick={() => props.onClose?.()}
+								onClick={close}
 								aria-label={t("compose.close")}
 								class={headerButton}
 							>
@@ -790,13 +953,13 @@ export function ComposeForm(props: {
 				>
 					<div class="border-b border-neutral-100 px-4 py-1 flex flex-row items-center">
 						<Label
-							for={`${mode()}-from`}
+							for={`${idPrefix()}-from`}
 							class="min-w-12 shrink-0 whitespace-nowrap text-sm text-neutral-500"
 						>
 							{t("compose.from")}
 						</Label>
 						<Select
-							id={`${mode()}-from`}
+							id={`${idPrefix()}-from`}
 							onChange={(event) => selectSender(event.currentTarget.value)}
 							required
 							disabled={loadingDraft() || senderOptions().length === 0}
@@ -811,7 +974,7 @@ export function ComposeForm(props: {
 									<option
 										value={`${option.mailbox.id}|${option.address}`}
 										selected={
-											mailbox.selectedMailbox?.id === option.mailbox.id &&
+											currentMailbox()?.id === option.mailbox.id &&
 											selectedFrom() === option.address
 										}
 									>
@@ -822,7 +985,7 @@ export function ComposeForm(props: {
 						</Select>
 					</div>
 					<RecipientInput
-						id={`${mode()}-to`}
+						id={`${idPrefix()}-to`}
 						label={t("compose.to")}
 						value={to()}
 						onChange={setTo}
@@ -855,7 +1018,7 @@ export function ComposeForm(props: {
 					/>
 					<Show when={showCc()}>
 						<RecipientInput
-							id={`${mode()}-cc`}
+							id={`${idPrefix()}-cc`}
 							label={t("compose.cc")}
 							value={cc()}
 							onChange={setCc}
@@ -867,7 +1030,7 @@ export function ComposeForm(props: {
 					</Show>
 					<Show when={showBcc()}>
 						<RecipientInput
-							id={`${mode()}-bcc`}
+							id={`${idPrefix()}-bcc`}
 							label={t("compose.bcc")}
 							value={bcc()}
 							onChange={setBcc}
@@ -878,11 +1041,11 @@ export function ComposeForm(props: {
 						/>
 					</Show>
 					<div class="border-b border-neutral-100 px-4 py-1">
-						<Label for={`${mode()}-subject`} class="sr-only">
+						<Label for={`${idPrefix()}-subject`} class="sr-only">
 							{t("compose.subject")}
 						</Label>
 						<Input
-							id={`${mode()}-subject`}
+							id={`${idPrefix()}-subject`}
 							value={subject()}
 							onInput={(event) => setSubject(event.currentTarget.value)}
 							placeholder={t("compose.subject")}
@@ -891,14 +1054,21 @@ export function ComposeForm(props: {
 							class="h-8 border-0 px-0 py-1 shadow-none focus-visible:ring-0"
 						/>
 					</div>
-					<Label for={`${mode()}-text`} class="sr-only">
+					<Label for={`${idPrefix()}-text`} class="sr-only">
 						{t("compose.body")}
 					</Label>
 					<RichTextEditor
-						id={`${mode()}-text`}
+						id={`${idPrefix()}-text`}
 						value={html()}
 						onChange={setHtml}
-						quotedHtml={quotedHtml()}
+						quotedHtml={
+							quotedHtml() && resolveEmailCidUrls(quotedHtml()!, mediaUrls())
+						}
+						media={{
+							accept: "image/*,video/mp4,video/webm,video/ogg,video/quicktime",
+							add: addMedia,
+							urls: mediaUrls(),
+						}}
 						disabled={loadingDraft()}
 						placeholder={t("compose.bodyPlaceholder")}
 						footerContent={attachmentContent}
@@ -920,7 +1090,7 @@ export function ComposeForm(props: {
 									disabled={loading() || loadingDraft() || !fromAddr()}
 									value={scheduledAt()}
 									onChange={setScheduledAt}
-									mailboxId={mailbox.selectedMailbox?.id}
+									mailboxId={currentMailbox()?.id}
 									from={fromAddr()}
 									onApplyTemplate={({
 										title: templateTitle,

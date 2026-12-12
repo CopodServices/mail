@@ -16,12 +16,14 @@ import {
 	createSignal,
 	For,
 	on,
+	onCleanup,
 	onMount,
 	Show,
 } from "solid-js";
 import { useLanguage } from "@/components/language-provider";
 import { useMailSearch } from "@/components/mail-search/mail-search-context";
 import { useSelectedMailbox } from "@/components/mailbox-provider";
+import { VerifiedBadge } from "@/components/messages/verified-badge";
 import { useIsMobile } from "@/components/sidebar-mobile-utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -41,8 +43,10 @@ import {
 	supportsPermanentDelete,
 } from "@/lib/messages/permanent-delete-utils";
 import { playEnter } from "@/lib/motion";
+import { formatFolderTitle, setListTitle } from "@/lib/page-title";
 import { toastAction } from "@/lib/toast";
 import { BulkMessageToolbar } from "./bulk-message-toolbar";
+import { MessageContextMenu } from "./message-context-menu";
 import { MessageListRowActions } from "./message-list-row-actions";
 import {
 	dispatchMessageCountsDelta,
@@ -63,9 +67,7 @@ import type {
 import { useConversationView } from "./use-conversation-view";
 import {
 	emptyMessageFolder,
-	formatEmailPageTitle,
 	formatMessageListTimestamp,
-	getMailboxAddress,
 	getMessageParty,
 	getMessagePartyClassName,
 	getMessagePreview,
@@ -147,7 +149,7 @@ function MessageListRow(props: MessageListRowProps) {
 			});
 		try {
 			await props.onMessageAction(props.message.id, action);
-			toastAction(action);
+			toastAction(action, [props.message.id]);
 		} catch (error) {
 			if (action === "read" || action === "unread") {
 				setRead(previousRead);
@@ -246,6 +248,14 @@ function MessageListRow(props: MessageListRowProps) {
 						)}
 					>
 						{party()}
+						<Show
+							when={
+								props.message.verifiedSender &&
+								(props.message.threadCount ?? 1) === 1
+							}
+						>
+							<VerifiedBadge address={props.message.fromAddr} class="ml-1" />
+						</Show>
 
 						<Show when={(props.message.threadCount ?? 1) > 1}>
 							<span class="ml-2 text-xs font-normal text-neutral-500">
@@ -312,6 +322,14 @@ function MessageListRow(props: MessageListRowProps) {
 				)}
 			>
 				{party()}
+				<Show
+					when={
+						props.message.verifiedSender &&
+						(props.message.threadCount ?? 1) === 1
+					}
+				>
+					<VerifiedBadge address={props.message.fromAddr} class="ml-1" />
+				</Show>
 
 				<Show when={(props.message.threadCount ?? 1) > 1}>
 					<span class="ml-2 text-xs text-neutral-500">
@@ -341,7 +359,29 @@ function MessageListRow(props: MessageListRowProps) {
 		</>
 	);
 
-	return (
+	/** A right-click covers the selection this row belongs to, or the row. */
+	const runMenuAction = async (
+		action: BulkMessageAction,
+		folderId?: string,
+	) => {
+		if (props.selected && props.selectionCount > 1) {
+			await props.onSelectionAction(action, folderId);
+			return;
+		}
+		if (
+			action === "read" ||
+			action === "unread" ||
+			action === "archive" ||
+			action === "trash"
+		) {
+			await runRowAction(action);
+			return;
+		}
+		await props.onMoveMessage(props.message.id, action, folderId);
+		toastAction(action, [props.message.id]);
+	};
+
+	const row = () => (
 		<Show
 			when={!compact()}
 			fallback={
@@ -431,6 +471,23 @@ function MessageListRow(props: MessageListRowProps) {
 			</Show>
 		</Show>
 	);
+
+	return (
+		<MessageContextMenu
+			message={rowMessage()}
+			href={href()}
+			folder={props.config.folderId ?? props.config.folder}
+			selectionCount={props.selected ? props.selectionCount : 1}
+			onAction={runMenuAction}
+			onToggleStar={() =>
+				void toggleMessageStar(props.message.id, !starred()).then((next) =>
+					setStarred(next),
+				)
+			}
+		>
+			{row()}
+		</MessageContextMenu>
+	);
 }
 
 export function MessageFolderPage(props: MessageFolderPageProps) {
@@ -484,7 +541,6 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 			: unreadOnly()
 				? (folderCount()?.unread ?? list.total)
 				: titleTotal();
-	const mailboxAddress = () => getMailboxAddress(mailbox.selectedMailbox);
 	const currentAccountName = () =>
 		mailbox.selectedMailbox?.displayName ?? mailbox.selectedMailbox?.localPart;
 	const pageRange = () =>
@@ -568,14 +624,15 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 
 	createEffect(() => {
 		if (mailbox.isLoading) return;
-		document.title = formatEmailPageTitle({
-			location: title(),
-			inbox: config().folder === "inbox" && !config().folderId,
-			total: titleTotal(),
-			unread: titleUnread(),
-			emailAddress: mailboxAddress(),
-		});
+		// Drafts are counted whole: none of them is ever unread.
+		setListTitle(
+			formatFolderTitle(
+				title(),
+				config().folder === "drafts" ? titleTotal() : titleUnread(),
+			),
+		);
 	});
+	onCleanup(() => setListTitle(null));
 
 	function updateSelectedMessage(messageId: string, selected: boolean) {
 		const message = list.messages.find((item) => item.id === messageId);
@@ -689,7 +746,7 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 				true,
 				folderId,
 			);
-			toastAction(action);
+			toastAction(action, ids);
 			setSelectedMessages([]);
 		} catch (error) {
 			if (readValue !== null) {
@@ -859,6 +916,16 @@ export function MessageFolderPage(props: MessageFolderPageProps) {
 							compact={compact() || isMobile()}
 							currentAccountName={currentAccountName()}
 							onSelectedChange={updateSelectedMessage}
+							selectionCount={selectedIds().length}
+							onSelectionAction={runSelectedAction}
+							onMoveMessage={(messageId, action, folderId) =>
+								runBulkMessageAction(
+									expandSelectedIds([messageId]),
+									action,
+									true,
+									folderId,
+								)
+							}
 							onMessageAction={(messageId, action) =>
 								runBulkMessageAction(
 									expandSelectedIds([messageId]),
